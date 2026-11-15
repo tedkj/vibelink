@@ -1,0 +1,136 @@
+// The detail panel for the selected layer: its finding in full, what it means, an action where
+// one helps (location settings, a captive portal's sign-in), and every field it read, by
+// section. Long values wrap; one accessibility node per field.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Type, Button, ButtonKind, Icons } from "@vibeware";
+import { DetailInfo, DetailPair } from "types.slint";
+import { States, StateDot } from "layers.slint";
+
+component FieldRow inherits Rectangle {
+    in property <DetailPair> p;
+    accessible-role: list-item;
+    accessible-label: p.key;
+    accessible-description: p.value;
+    min-height: lay.preferred-height;
+    lay := HorizontalLayout {
+        padding-top: root.p.section ? 10px : 2px;
+        padding-bottom: root.p.section ? 4px : 2px;
+        spacing: 12px;
+        if root.p.section: HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: root.p.key;
+                font-family: Type.mono;
+                font-size: Type.small;
+                color: Theme.ink-3;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                accessible-role: none;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+            }
+        }
+        if !root.p.section: Text {
+            width: 150px;
+            text: root.p.key;
+            font-size: Type.small;
+            color: Theme.ink-3;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            accessible-role: none;
+        }
+        if !root.p.section: Text {
+            text: root.p.value;
+            font-family: root.p.mono ? Type.mono : Type.ui;
+            font-size: Type.small;
+            color: Theme.ink-2;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            min-height: self.preferred-height;
+            accessible-role: none;
+        }
+    }
+}
+
+export component DetailPanel inherits Rectangle {
+    in property <DetailInfo> d;
+    in property <[DetailPair]> pairs;
+    in property <bool> inert;
+    callback action();
+
+    // No background: the window's own (Theme.surface) is under it (one fill per region).
+    accessible-role: groupbox;
+    accessible-label: "Details";
+
+    if root.d.title != "": sv := ScrollView {
+        // The content is as wide as the panel: long values wrap instead of widening it.
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: sv.visible-width;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 14px;
+            padding-bottom: 14px;
+            spacing: 6px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    StateDot { state: root.d.state; size: 10px; }
+                }
+                Text {
+                    text: root.d.title;
+                    font-size: Type.body;
+                    font-weight: Type.strong;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.d.state-word;
+                    font-family: Type.mono;
+                    font-size: Type.small;
+                    color: Theme.as-text(States.color(root.d.state));
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.d.line;
+                font-size: Type.body;
+                color: Theme.ink;
+                wrap: word-wrap;
+                min-height: self.preferred-height;
+            }
+            for n in root.d.notes: Text {
+                text: n;
+                font-size: Type.small;
+                color: Theme.ink-2;
+                wrap: word-wrap;
+                min-height: self.preferred-height;
+            }
+            if root.d.action != "": HorizontalLayout {
+                alignment: start;
+                padding-top: 4px;
+                Button {
+                    text: root.d.action;
+                    icon: Icons.external;
+                    kind: ButtonKind.secondary;
+                    inert: root.inert;
+                    clicked => { root.action(); }
+                }
+            }
+            for p in root.pairs: FieldRow { p: p; }
+        }
+    }
+}

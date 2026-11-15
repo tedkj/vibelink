@@ -1,0 +1,37 @@
+// The rows and records Rust hands the window. Every string is formatted in Rust; the .slint
+// files only lay them out.
+
+// A layer's state, as the dot and the colours show it.
+// 0 checking, 1 ok, 2 info, 3 warning, 4 broken, 5 unknown, 6 not checked.
+export struct LayerRow {
+    id: int,
+    name: string,        // "LINK", "DNS"
+    line: string,        // the finding
+    value: string,       // the short value at the right ("1 Gbps", "12 ms")
+    state: int,
+    selected: bool,
+    a11y: string,        // what a screen reader says about the row
+}
+
+// One row of the detail panel: a section title (`section`), or a key and its value.
+export struct DetailPair {
+    key: string,
+    value: string,
+    mono: bool,
+    section: bool,
+}
+
+export struct VerdictInfo {
+    state: int,
+    text: string,
+    notes: [string],
+}
+
+export struct DetailInfo {
+    title: string,
+    state: int,
+    state-word: string,
+    line: string,
+    notes: [string],
+    action: string,      // a button's text ("Location settings", "Open portal"), "" for none
+}

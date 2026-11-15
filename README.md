@@ -1,0 +1,95 @@
+# VibeLink
+
+Plug in and see which switch, port and VLAN you are on, and the first thing on the network that
+is broken.
+
+Plug the laptop into a network jack (or join a Wi-Fi network) and VibeLink checks it top to
+bottom: the link, the switch and port, the VLAN, the address, the gateway, DNS, the clock and the
+internet. Each one gets a row with a plain finding and the details one click away, and one
+sentence at the top names the first thing that is broken ("No link: the cable or the port is
+dead."). Think of it as a network tester in software. It is written in Rust with a native Slint
+interface, with no browser engine inside, in one small exe.
+
+## What it does
+
+- **Link:** connected or not, speed, duplex, and a warning for 100 Mbps on a card that does
+  1 Gbps (usually a damaged pair or a two-pair cable) or for half duplex.
+- **Switch:** press Listen and VibeLink listens for the switch's own announcements (LLDP and
+  CDP) for about a minute: switch name, port, VLAN, voice VLAN, PoE and more. When more than one
+  device claims to be the switch, it says so instead of picking one.
+- **Wi-Fi:** network name, signal, band, channel and speed, on a Wi-Fi adapter.
+- **IP and IPv6:** the address, DHCP or static, the lease, and plain words for the usual trouble
+  (no DHCP answer, an address someone else already uses).
+- **Gateway, DNS, time and internet:** your router answers or not, each DNS server answers and
+  how fast, the clock's offset, and whether you are online or behind a sign-in page (a captive
+  portal), with a button to open it.
+- It runs again by itself when the network changes, and Copy report / Save report give you the
+  whole picture as text.
+
+## What it doesn't do
+
+VibeLink only looks. It never changes a network setting, and the frames it hears while listening
+stay on your PC. It doesn't run as admin: Listen is the one exception, below.
+
+## What it touches on your PC
+
+- **Admin rights:** only for Listen. Windows asks once, and a short-lived helper listens for the
+  switch for about a minute, then exits. Everything it hears is read by the normal, unelevated
+  app. Listen needs Windows 11 24H2 or Windows Server 2025.
+- **Wi-Fi details** need Windows' location permission on newer Windows; without it VibeLink says
+  so and offers the settings page, and the other rows carry on.
+- **Keeps:** settings in `%APPDATA%\com.tedkj.vibelink`. Uninstalling leaves them, so a reinstall
+  finds them where they were; delete the folder if you want them gone.
+
+## What it connects to
+
+Your router, your DNS servers and Cloudflare's 1.1.1.1 (only to word the verdict, "yours doesn't
+answer, 1.1.1.1 does"), the time server Windows uses (or time.windows.com), and Microsoft's own
+online test (`www.msftconnecttest.com`, the one Windows uses), at start and when the network
+changes. About's "Check this install" fetches a signed release list from getvibeware.com, only
+when you press it. No accounts, no ads, nothing sent about you.
+
+## Download
+
+Get the installer from [Releases](https://github.com/tedkj/vibelink/releases) or from
+[getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
+The installer, VibeLink.exe and its uninstaller are code signed by "Open Source Developer Ted
+Kenneth Johansen" (right-click, Properties, Digital Signatures). The certificate is new, so
+Windows SmartScreen may still warn until it has built up reputation. Compare the installer's
+SHA-256 with the one on the release page:
+
+```powershell
+Get-FileHash .\VibeLink_0.1.0-preview_x64-setup.exe
+```
+
+## Building from source
+
+You need a current stable Rust toolchain on Windows (the MSVC target).
+
+```sh
+cargo build --release --locked
+```
+
+The app is then at `target\release\vibelink.exe`.
+
+`vendor/` holds Slint's `i-slint-core` 1.18.1 with one small repaint fix; `vendor/README.md` says
+what changed and why.
+
+### Building the installer
+
+`installer\build.ps1` builds the app and its installer,
+`target\release\bundle\VibeLink_<version>_x64-setup.exe`. It needs the official NSIS 3.13:
+download `nsis-3.13.zip` from SourceForge (SHA-256
+`ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`) and unpack it to
+`_tools\nsis-3.13` in the folder that holds this repository (`..\_tools\nsis-3.13`). The script
+checks that whole folder against a pinned hash before it runs anything from it.
+`installer\notices.ps1` writes `THIRD-PARTY-NOTICES.txt` for each build (every crate the app
+links, with its licence text), and the installer puts it and `LICENSE` next to the app.
+
+## License
+
+[AGPL-3.0](LICENSE) (AGPL-3.0-only). Use it, change it, share it. If you hand out a changed
+version, or run one as a service for other people, you share your changes under the same license.
+Slint is used under its GPLv3 option.
+
+Made in Norway by Ted K. Johansen.

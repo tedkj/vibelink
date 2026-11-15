@@ -1,0 +1,181 @@
+// The layer rows, top down: a state dot, the layer's name and short value, its finding. One
+// accessibility node per row (VIBEWARE.md): the texts inside are not nodes.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Type } from "@vibeware";
+import { LayerRow } from "types.slint";
+
+// The state's colour: ok green, warning amber, broken red; the rest quiet.
+export global States {
+    public pure function color(s: int) -> color {
+        return s == 1 ? Theme.ok : s == 3 ? Theme.warn : s == 4 ? Theme.danger : s == 0 ? Theme.accent : s == 5 ? Theme.ink-2 : Theme.ink-3;
+    }
+    // Filled for an answer that is good or bad; hollow for checking, info, unknown, skipped.
+    public pure function filled(s: int) -> bool {
+        return s == 1 || s == 3 || s == 4;
+    }
+}
+
+// The state dot: an octagon (VibeWare draws no circles).
+export component StateDot inherits Rectangle {
+    in property <int> state;
+    in property <length> size: 8px;
+    width: root.size;
+    height: root.size;
+    accessible-role: none;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0.5;
+        viewbox-y: 0.5;
+        viewbox-width: 7;
+        viewbox-height: 7;
+        commands: "M 2.5 0.5 L 5.5 0.5 L 7.5 2.5 L 7.5 5.5 L 5.5 7.5 L 2.5 7.5 L 0.5 5.5 L 0.5 2.5 Z";
+        fill: States.filled(root.state) ? States.color(root.state) : transparent;
+        stroke: States.color(root.state);
+        stroke-width: 1px;
+    }
+}
+
+component LayerLine inherits Rectangle {
+    in property <LayerRow> r;
+    callback clicked();
+    height: 48px;
+    accessible-role: list-item;
+    accessible-label: root.r.name;
+    accessible-description: root.r.a11y;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.r.selected;
+    accessible-action-default => { root.clicked(); }
+
+    background: root.r.selected ? Theme.accent-soft : ta.has-hover ? Theme.surface-2 : transparent;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    if root.r.selected: Rectangle {
+        x: 0;
+        width: 2px;
+        background: Theme.accent;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            StateDot { state: root.r.state; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.r.name;
+                    font-family: Type.mono;
+                    font-size: Type.small;
+                    color: root.r.state == 4 ? Theme.danger-text : root.r.state == 3 ? Theme.warn-text : Theme.ink-3;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: root.r.value;
+                    font-family: Type.mono;
+                    font-size: Type.small;
+                    color: Theme.ink-3;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                    min-width: 0px;
+                    accessible-role: none;
+                }
+            }
+            Text {
+                text: root.r.line;
+                font-size: Type.body;
+                color: root.r.state == 6 || root.r.state == 0 ? Theme.ink-3 : Theme.ink;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+export component LayerList inherits Rectangle {
+    in property <[LayerRow]> rows;
+    // Shown when there are no rows ("No Ethernet or Wi-Fi card.").
+    in property <string> empty-text;
+    in property <bool> inert;
+    // The row to bring into view, and a seq Rust bumps each time it should be (keys).
+    in property <int> scroll-to: -1;
+    in property <int> scroll-seq;
+    callback row-clicked(int);
+    callback key(string, bool, bool) -> bool;
+
+    public function focus-list() {
+        fs.focus();
+    }
+
+    // Deferred: the list lays the rows out first; twice, as one pass was measured not enough
+    // for End (VIBEWARE.md).
+    changed scroll-seq => {
+        later.passes = 2;
+        later.running = true;
+    }
+    later := Timer {
+        property <int> passes;
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.passes -= 1;
+            if (self.passes <= 0) {
+                self.running = false;
+            }
+            if (root.scroll-to >= 0) {
+                let top = root.scroll-to * 48px;
+                if (top < -list.content-y) {
+                    list.content-y = -top;
+                } else if (top + 48px > -list.content-y + list.visible-height) {
+                    list.content-y = -(top + 48px - list.visible-height);
+                }
+            }
+        }
+    }
+
+    fs := FocusScope {
+        accessible-role: AccessibleRole.list;
+        accessible-label: "Layers";
+        focus-on-tab-navigation: !root.inert;
+        key-pressed(e) => {
+            if (root.key(e.text, e.modifiers.control, e.modifiers.shift)) {
+                return accept;
+            }
+            reject
+        }
+        list := ListView {
+            for r in root.rows: LayerLine {
+                r: r;
+                clicked => {
+                    fs.focus();
+                    root.row-clicked(r.id);
+                }
+            }
+        }
+    }
+    if root.rows.length == 0 && root.empty-text != "": Text {
+        text: root.empty-text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: Type.small;
+        color: Theme.ink-3;
+        wrap: word-wrap;
+    }
+}

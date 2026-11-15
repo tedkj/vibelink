@@ -1,0 +1,54 @@
+// The answer first: one plain sentence naming the first layer that is broken, then the
+// warnings, under the bar.
+
+import { Theme, Type } from "@vibeware";
+import { VerdictInfo } from "types.slint";
+import { States, StateDot } from "layers.slint";
+
+export component VerdictStrip inherits Rectangle {
+    in property <VerdictInfo> v;
+    background: Theme.bg;
+    min-height: lay.preferred-height;
+    accessible-role: text;
+    accessible-label: "Verdict";
+    accessible-value: root.v.text;
+
+    lay := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 4px;
+            StateDot { state: root.v.state; size: 10px; }
+        }
+        VerticalLayout {
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.v.text;
+                font-size: Type.body;
+                font-weight: Type.strong;
+                color: root.v.state == 4 ? Theme.danger-text : Theme.ink;
+                wrap: word-wrap;
+                min-height: self.preferred-height;
+                accessible-role: none;
+            }
+            for n in root.v.notes: Text {
+                text: n;
+                font-size: Type.small;
+                color: Theme.ink-2;
+                wrap: word-wrap;
+                min-height: self.preferred-height;
+                accessible-role: none;
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+}

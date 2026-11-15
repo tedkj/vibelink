@@ -1,0 +1,150 @@
+// The top bar: the adapter, Run again, Listen (shield: one admin prompt), the report's copy
+// and save, theme and About. It draws; Rust decides.
+
+import { Theme, Type, Icons, Button, ButtonKind, IconButton, Select } from "@vibeware";
+import { Brand } from "brand.slint";
+import { AppIcons } from "app-icons.slint";
+
+export component TopBar inherits Rectangle {
+    in property <[string]> adapters;
+    in property <int> pick;
+    in property <bool> running;
+    // Listen: on (asking or listening: the button stops it), and whether it can start.
+    in property <bool> listening;
+    in property <bool> can-listen;
+    in property <string> listen-tip;
+    in property <bool> has-report;
+    in property <bool> inert;
+
+    callback adapter-picked(int);
+    callback run-again();
+    callback listen-clicked();
+    callback copy-report() -> bool;
+    callback save-report();
+    callback toggle-theme();
+    callback about();
+
+    height: 48px;
+    background: Theme.bg;
+
+    public function close-popups() {
+        picker.close();
+    }
+
+    // Copy's moment of "copied" (the check), as VibeWare's CopyButton shows it.
+    property <bool> copied;
+    settle := Timer {
+        interval: 1500ms;
+        running: false;
+        triggered => {
+            root.copied = false;
+            self.running = false;
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 8px;
+        Brand {}
+        Rectangle { width: 10px; }
+        VerticalLayout {
+            alignment: center;
+            picker := Select {
+                width: 360px;
+                label: "Adapter";
+                placeholder: "No adapter";
+                options: root.adapters;
+                selected: root.pick;
+                controlled: true;
+                mono: true;
+                inert: root.inert;
+                changed(i) => { root.adapter-picked(i); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Run again";
+                icon: Icons.refresh;
+                kind: ButtonKind.secondary;
+                tooltip: "Check every layer again (F5)";
+                enabled: !root.running;
+                inert: root.inert;
+                clicked => { root.run-again(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.listening ? "Stop" : "Listen";
+                icon: root.listening ? Icons.stop : AppIcons.shield;
+                kind: root.listening ? ButtonKind.secondary : ButtonKind.primary;
+                tooltip: root.listen-tip;
+                enabled: root.listening || root.can-listen;
+                inert: root.inert;
+                clicked => { root.listen-clicked(); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: root.copied ? Icons.check : Icons.copy;
+                label: root.copied ? "Copied" : "Copy report";
+                tooltip: "Copy the report as text (Ctrl+C)";
+                enabled: root.has-report;
+                inert: root.inert;
+                enter-presses: false;
+                clicked => {
+                    if (root.copy-report()) {
+                        root.copied = true;
+                        settle.running = true;
+                        settle.restart();
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: AppIcons.save;
+                label: "Save report";
+                tooltip: "Save the report…";
+                enabled: root.has-report;
+                inert: root.inert;
+                clicked => { root.save-report(); }
+            }
+        }
+        Rectangle {
+            width: 1px;
+            background: Theme.line;
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.theme;
+                label: "Theme";
+                tooltip: Theme.dark ? "Light theme" : "Dark theme";
+                inert: root.inert;
+                clicked => { root.toggle-theme(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.info;
+                label: "About";
+                tooltip: "About VibeLink";
+                inert: root.inert;
+                clicked => { root.about(); }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+}
