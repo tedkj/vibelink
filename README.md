@@ -40,6 +40,9 @@ stay on your PC. It doesn't run as admin: Listen is the one exception, below.
   so and offers the settings page, and the other rows carry on.
 - **Keeps:** settings in `%APPDATA%\com.tedkj.vibelink`. Uninstalling leaves them, so a reinstall
   finds them where they were; delete the folder if you want them gone.
+- Its command line's background watches (`VibeLink-cli.exe start watch`) keep their run files,
+  locks and temporary files in `%LOCALAPPDATA%\com.tedkj.vibelink\runs` (run files go after 30
+  days).
 
 ## What it connects to
 
@@ -49,12 +52,92 @@ online test (`www.msftconnecttest.com`, the one Windows uses), at start and when
 changes. About's "Check this install" fetches a signed release list from getvibeware.com, only
 when you press it. No accounts, no ads, nothing sent about you.
 
+## From a script or an AI agent
+
+`VibeLink-cli.exe`, installed beside `VibeLink.exe` (by default in
+`%LOCALAPPDATA%\Programs\VibeLink`), is VibeLink for scripts and AI agents: a console program that
+answers with one JSON document on stdout (exit code 0 done, 1 not done, 2 wrong command line), so
+`$x = & VibeLink-cli.exe check` in PowerShell waits for it and captures the answer.
+`VibeLink-cli.exe help` describes every command, option, field and error code, so an agent that
+has never seen VibeLink can use it from that alone. Every answer says whether the command line ran
+`elevated` (it never elevates itself). `--out <file.json>` also writes the document to a file, on
+every outcome but a wrong command line; it is refused before any work when its name does not end
+in `.json`, when its folder does not exist, when it would land in VibeLink's own data folders (or,
+elevated, in Windows, Program Files or a Startup folder), or when a file is already there (unless
+`--overwrite`). A refusal carries a word in `error.state`, never advice.
+
+| Command | What it does |
+|---|---|
+| `help` | Every command, option, default, example and result field |
+| `version` | The app, its version, the contract version (2) and `elevated` |
+| `adapters [--private]` | The adapters VibeLink can check and which one the default route goes through (nothing is sent) |
+| `check [--adapter <name, index or GUID>] [--private] [--report file.txt]` | One check, layer by layer, as the window's Run again: every row with its finding and details, the verdict, and typed facts (link, Wi-Fi, IPv4, IPv6, gateway, DNS, time, internet) |
+| `watch [--for 30m] [--every 60s] [--adapter ...] [--private]` | Checks at the start, every `--every` (30 s at least) and after each change of the adapter, with the link's drops timed from Windows' change notices: what broke, when, and for how long |
+| `start watch ...`, `status <id>`, `stop <id>`, `runs` | The same watch in the background (one at a time), its answer so far, ending it early, and the list |
+
+Without `--adapter`, `check` and `watch` take the adapter the default route goes through (the one
+in use), not the one the window remembers; two adapters with the same name are refused, never
+guessed at. `check` contacts what the window contacts, once: your DNS servers, Cloudflare's
+1.1.1.1, your gateway, Windows' time server (time.windows.com unless set otherwise) and
+`www.msftconnecttest.com`; a server name of one label (no dot) that Windows Time is set to may go
+out by LLMNR or mDNS to every device on the local network, as for any app on this PC. A watch does
+that at every check: on its clock (`--every 30s` is 2 880 checks a day) and after changes of its
+adapter (30 an hour at most), so at most 3 600 checks a day. `adapters` sends nothing. Listening for the switch (LLDP and CDP) needs administrator rights,
+so it stays in the window: there the Switch row is `needs_admin` with `needs: "listen"`, and
+there is no `listen` command.
+
+Private values stay private: hardware addresses (your card's, the router's, the Wi-Fi access
+point's BSSID, which places you to within metres) are masked to their maker part
+(`00:1B:21:xx:xx:xx`, the maker named from those three bytes alone), IPv6 addresses that are
+global or built from a hardware address are masked, and adapters' GUIDs are left out unless you add
+`--private`, in every field, finding and verdict and in the `--report` file alike. A captive
+portal is named by its host only, always: its path can carry a session token. On Windows 11 24H2
+and later the command line reads Windows' location setting first (only reads it); when it is off,
+the Wi-Fi layer says `needs: "location"` without a single Wi-Fi call and the other layers are
+checked as usual.
+
+A real run (trimmed), on a laptop whose cable is unplugged:
+
+```text
+> VibeLink-cli.exe check --adapter ethernet
+{
+  "app": "vibelink",
+  "version": "0.1.0-preview",
+  "contract": 2,
+  "elevated": false,
+  "command": "check",
+  "ok": true,
+  "result": {
+    "summary": "No link: the cable or the port is dead.",
+    ...
+    "verdict": {
+      "state": "fail",
+      "text": "No link: the cable or the port is dead.",
+      "notes": []
+    },
+    "layers": [
+      ...
+      {
+        "id": "switch",
+        "name": "Switch",
+        "state": "needs_admin",
+        "line": "Not checked: listening for the switch (LLDP and CDP) needs administrator rights, which this command line never asks for",
+        ...
+        "needs": "listen",
+        ...
+```
+
+It only checks: it never changes a network setting, never renews a lease, never connects or
+disconnects Wi-Fi, never opens a portal, a browser or Settings, never asks for administrator
+rights, never checks for updates and never changes the window's settings. `VibeLink.exe` itself is
+unchanged.
+
 ## Download
 
 Get the installer from [Releases](https://github.com/tedkj/vibelink/releases) or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
-The installer, VibeLink.exe and its uninstaller are code signed by "Open Source Developer Ted
-Kenneth Johansen" (right-click, Properties, Digital Signatures). The certificate is new, so
+The installer, VibeLink.exe, VibeLink-cli.exe and the uninstaller are code signed by "Open
+Source Developer Ted Kenneth Johansen" (right-click, Properties, Digital Signatures). The certificate is new, so
 Windows SmartScreen may still warn until it has built up reputation. Compare the installer's
 SHA-256 with the one on the release page:
 
@@ -70,7 +153,8 @@ You need a current stable Rust toolchain on Windows (the MSVC target).
 cargo build --release --locked
 ```
 
-The app is then at `target\release\vibelink.exe`.
+The app is then at `target\release\vibelink.exe`, its command line at
+`target\release\vibelink-cli.exe`.
 
 `vendor/` holds Slint's `i-slint-core` 1.18.1 with one small repaint fix; `vendor/README.md` says
 what changed and why.

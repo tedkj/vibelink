@@ -10,7 +10,6 @@
 use crate::adapter::{self, Adapter, Duplex, Medium};
 use crate::check::{Dot, Fetched, Local, Release, Rows};
 use crate::helper::{CapEvent, done};
-use crate::http::Outcome;
 use crate::layers::{self, Action, Basics, DnsRead, GwRead, Layer, LayerId, NetRead, State as LState, TimeRead};
 use crate::net::Net;
 use crate::prefs::{Change, Store};
@@ -151,7 +150,7 @@ type PrefsChange = Change<Prefs>;
 /// After a change, when the window looks whether the prefs thread met a garbled file.
 const PREFS_TELL_MS: u64 = 500;
 /// Network changes come in bursts: one run 2 s after the last.
-const DEBOUNCE_MS: u64 = 2_000;
+pub(crate) const DEBOUNCE_MS: u64 = 2_000;
 
 fn prefs_writer(store: Store<Prefs>, pending: Arc<AtomicUsize>) -> Sender<PrefsChange> {
     let (tx, rx) = channel::<PrefsChange>();
@@ -265,18 +264,6 @@ fn state_int(s: LState) -> i32 {
     }
 }
 
-/// The rows an adapter gets, in order.
-fn order(medium: Medium) -> Vec<LayerId> {
-    let mut v = vec![LayerId::Link];
-    match medium {
-        Medium::Ethernet => v.push(LayerId::Switch),
-        Medium::WiFi => v.push(LayerId::Wifi),
-        Medium::Other => {}
-    }
-    v.extend([LayerId::Ip, LayerId::Ipv6, LayerId::Gateway, LayerId::Dns, LayerId::Time, LayerId::Internet]);
-    v
-}
-
 impl App {
     /// Wire the controller to a window made by `crate::window`, and start the first run.
     pub fn attach(ui: &AppWindow, store: Store<Prefs>, svc: Services) -> Rc<App> {
@@ -319,7 +306,8 @@ impl App {
         }
         #[cfg(windows)]
         if app.svc.watch {
-            *app.watch.borrow_mut() = Some(crate::watch::Watch::start(Box::new(|| {
+            // Any change, whichever interface it names: the window looks again (debounced).
+            *app.watch.borrow_mut() = Some(crate::watch::Watch::start(Box::new(|_| {
                 let _ = slint::invoke_from_event_loop(|| {
                     APP.with(|a| {
                         if let Some(app) = a.borrow().upgrade() {
@@ -699,36 +687,13 @@ impl App {
             // Not read yet: the rows of the adapter shown before, checking.
             if !st.run.listed {
                 let medium = st.selected.as_ref().and_then(|g| st.adapters.iter().find(|a| &a.guid == g)).map_or(Medium::Ethernet, |a| a.medium);
-                return order(medium).into_iter().map(|id| if id == LayerId::Switch { self.switch_layer(None) } else { Layer::checking(id) }).collect();
+                return layers::order(medium).into_iter().map(|id| if id == LayerId::Switch { self.switch_layer(None) } else { Layer::checking(id) }).collect();
             }
             return Vec::new();
         };
-        let mut out = Vec::new();
-        let up = b.link_up() && !b.gone();
-        for id in order(b.adapter.medium) {
-            let l = match id {
-                LayerId::Link => layers::eval_link(b),
-                LayerId::Switch => self.switch_layer(Some(b)),
-                LayerId::Wifi => b.wifi.as_ref().map_or_else(|| Layer::checking(id), layers::eval_wifi),
-                LayerId::Ip => layers::eval_ip(b, now, &clock),
-                LayerId::Ipv6 => layers::eval_ipv6(b),
-                _ if b.gone() => Layer::skipped(id, "the adapter is gone"),
-                _ if !up => Layer::skipped(id, "no link"),
-                // The addresses could not be read: what the gateway and DNS are is unknown,
-                // never "none" (C23).
-                LayerId::Gateway | LayerId::Dns if b.ip.is_err() => {
-                    let mut l = Layer::new(id, LState::Unknown, "Not checked: the addresses could not be read");
-                    l.say = Some(format!("{} could not be checked: the addresses could not be read.", id.name()));
-                    l
-                }
-                LayerId::Gateway => st.run.gw.as_ref().map_or_else(|| Layer::checking(id), |g| layers::eval_gateway(b, g)),
-                LayerId::Dns => st.run.dns.as_ref().map_or_else(|| Layer::checking(id), layers::eval_dns),
-                LayerId::Time => st.run.time.as_ref().map_or_else(|| Layer::checking(id), layers::eval_time),
-                LayerId::Internet => st.run.net.as_ref().map_or_else(|| Layer::checking(id), layers::eval_internet),
-            };
-            out.push(l);
-        }
-        out
+        // The rows as the command line builds them too (`layers::rows`), everything shown whole.
+        let probes = layers::Probes { gw: st.run.gw.as_ref(), dns: st.run.dns.as_ref(), time: st.run.time.as_ref(), net: st.run.net.as_ref() };
+        layers::rows(b, probes, &|| self.switch_layer(Some(b)), now, &clock, layers::Show::WINDOW)
     }
 
     fn switch_layer(&self, b: Option<&Basics>) -> Layer {
@@ -754,7 +719,7 @@ impl App {
     fn rebuild(&self) {
         let Some(ui) = self.ui() else { return };
         let layers = self.layers();
-        let ipv6_works = matches!(self.st.borrow().run.net.as_ref().and_then(|n| n.v6.as_ref()), Some(Outcome::Online { .. }));
+        let ipv6_works = layers::ipv6_works(self.st.borrow().run.net.as_ref());
         let list_error = self.st.borrow().run.list_error.clone();
         let listed = self.st.borrow().run.listed;
         let v = if let Some(e) = &list_error {

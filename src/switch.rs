@@ -497,7 +497,7 @@ pub fn eval_switch(cap: &Cap, heard: &[Heard], nic: &Nic, wired: bool, link_up: 
         let mut p = Vec::new();
         let mut put = |k: &str, v: &Option<String>| {
             if let Some(v) = v {
-                p.push(Pair { key: k.into(), value: v.clone(), mono: false });
+                p.push(Pair { key: k.into(), value: v.clone(), mono: false, private: None });
             }
         };
         put("Switch", &s.name);
@@ -509,7 +509,7 @@ pub fn eval_switch(cap: &Cap, heard: &[Heard], nic: &Nic, wired: bool, link_up: 
         put("Power", &s.power);
         out.sections.push(Section { title: "SWITCH".into(), pairs: p });
         for (title, rows) in fields(heard) {
-            out.sections.push(Section { title, pairs: rows.into_iter().map(|(k, v)| Pair { key: k, value: v, mono: false }).collect() });
+            out.sections.push(Section { title, pairs: rows.into_iter().map(|(k, v)| Pair { key: k, value: v, mono: false, private: None }).collect() });
         }
     }
     out

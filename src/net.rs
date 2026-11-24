@@ -45,17 +45,7 @@ impl Net for System {
     }
 
     fn basics(&self, a: &Adapter, all: &[Adapter]) -> Basics {
-        let link = adapter::link(a);
-        let wifi = (a.medium == Medium::WiFi).then(|| crate::wifi::read(&a.guid));
-        let ip = crate::ip::read(a.index, &a.guid);
-        let routes = crate::ip::default_routes();
-        let own_metric = routes.iter().filter(|(i, h, _)| *i == a.index && h.is_ipv4()).map(|(_, _, m)| *m).min();
-        let other_routes = routes
-            .iter()
-            .filter(|(i, h, _)| *i != a.index && h.is_ipv4())
-            .map(|(i, h, m)| (all.iter().find(|x| x.index == *i).map_or_else(|| format!("interface {i}"), |x| x.name.clone()), *h, *m))
-            .collect();
-        Basics { adapter: a.clone(), link, wifi, ip, nic_vlan: adapter::nic_vlan(&a.guid), other_routes, own_metric }
+        read_basics(a, all, true)
     }
 
     fn gateway(&self, b: &Basics) -> GwRead {
@@ -112,6 +102,24 @@ impl Net for System {
     fn listen(&self, if_index: u32, hwnd: isize, stop: Arc<AtomicBool>, emit: &dyn Fn(CapEvent)) {
         crate::helper::listen(if_index, hwnd, stop, emit)
     }
+}
+
+/// The basics of `a` as `System::basics` reads them (the window always with `wlan`). The command
+/// line's location gate (cli.rs) passes `wlan: false` when Windows' location consent says no:
+/// then no WLAN call is made at all and a Wi-Fi adapter's Wi-Fi read is `Denied`, the answer
+/// Windows itself gives then.
+pub fn read_basics(a: &Adapter, all: &[Adapter], wlan: bool) -> Basics {
+    let link = adapter::link(a);
+    let wifi = (a.medium == Medium::WiFi).then(|| if wlan { crate::wifi::read(&a.guid) } else { crate::wifi::Wifi::Denied });
+    let ip = crate::ip::read(a.index, &a.guid);
+    let routes = crate::ip::default_routes();
+    let own_metric = routes.iter().filter(|(i, h, _)| *i == a.index && h.is_ipv4()).map(|(_, _, m)| *m).min();
+    let other_routes = routes
+        .iter()
+        .filter(|(i, h, _)| *i != a.index && h.is_ipv4())
+        .map(|(i, h, m)| (all.iter().find(|x| x.index == *i).map_or_else(|| format!("interface {i}"), |x| x.name.clone()), *h, *m))
+        .collect();
+    Basics { adapter: a.clone(), link, wifi, ip, nic_vlan: adapter::nic_vlan(&a.guid), other_routes, own_metric }
 }
 
 /// Five echoes, a second each at most, 200 ms apart.

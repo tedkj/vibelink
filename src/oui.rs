@@ -109,6 +109,48 @@ pub fn lookup(mac: &Mac) -> Maker {
     }
 }
 
+impl Registry {
+    /// Whether any block of this registry lies inside the 24-bit prefix `p` (its keys are `bits`
+    /// wider than 24 bits).
+    fn any_under(&self, p: u64, bits: u32) -> bool {
+        let stride = self.key_bytes + 3;
+        let key_at = |i: usize| {
+            let o = self.start + i * stride;
+            TABLE[o..o + self.key_bytes].iter().fold(0u64, |k, &b| (k << 8) | b as u64)
+        };
+        let want = p << bits;
+        let (mut lo, mut hi) = (0usize, self.count);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if key_at(mid) < want { lo = mid + 1 } else { hi = mid }
+        }
+        lo < self.count && key_at(lo) >> bits == p
+    }
+}
+
+/// The maker as the first three bytes of `mac` alone say it (the MA-L registry only): what an
+/// address masked to its maker part may show (the command line, `layers::Show`; VibeWiFi's
+/// `lookup_prefix`). None where the IEEE carved that prefix into MA-M or MA-S blocks: there the
+/// maker would tell more of the hidden part. The window's `lookup` is unchanged.
+pub fn lookup_prefix(mac: &Mac) -> Option<Maker> {
+    if mac[0] & 0x01 != 0 {
+        return Some(Maker::Unknown);
+    }
+    if mac[0] & 0x02 != 0 {
+        return Some(Maker::Private);
+    }
+    let p = (mac[0] as u64) << 16 | (mac[1] as u64) << 8 | mac[2] as u64;
+    let (regs, names) = registries();
+    if regs[1].any_under(p, 4) || regs[2].any_under(p, 12) {
+        return None;
+    }
+    Some(match regs[0].find(p, names) {
+        Some("Private") => Maker::Unlisted,
+        Some(n) => Maker::Vendor(n),
+        None => Maker::Unknown,
+    })
+}
+
 /// Entries in the bundled registry: (MA-L, MA-M, MA-S).
 pub fn counts() -> (usize, usize, usize) {
     let (r, _) = registries();
