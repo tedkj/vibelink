@@ -259,6 +259,8 @@ const STATES: &[&str] = &[
     "needs_admin", "not_begun", "not_ended", "not_ours", "not_prepared", "other_build", "pending", "place_refused", "place_unpinned", "record_broken",
     // A runs folder the run machinery refuses answers the guard's walk words (`guard::WALK_STATES`).
     "network", "odd_name", "placeholder", "too_deep",
+    // VibeLink's own data folder not on this PC (a profile kept on a server).
+    PROFILE_OFF_PC,
 ];
 
 /// VibeLink's command line as `cli_core` takes it.
@@ -276,7 +278,7 @@ pub static APP: core::App = core::App {
     reads_files: true,
     notes: &[
         "check (and every check a watch makes) contacts, once each: every DNS server set on the adapter (a question for dns.msftncsi.com over UDP 53, two tries of 2 s), 1.1.1.1 (Cloudflare, the reference) the same way, Windows' own resolver (which asks the same servers), the default gateway (ARP and 5 pings; the IPv6 router 5 pings), Windows Time's NTP server (time.windows.com unless Windows is set to another; one SNTP question over UDP 123) and Microsoft's connectivity test, www.msftconnecttest.com over HTTP (ipv6.msftconnecttest.com too when the adapter has a global IPv6 address), whose names Windows' resolver looks up. A server name of one label (no dot) that Windows Time is set to may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC. A watch does that at its start, every --every (30 s at least) and after changes of its adapter (30 an hour at most beyond the clock's): with --every 30s at most 3 600 times a day (2 880 on the clock, 720 after changes). adapters, status, stop, runs, help and version send nothing.",
-        "It never changes anything: no network setting, no lease renewed, no Wi-Fi connected or disconnected, no saved Wi-Fi password read, no captive portal or Settings page opened, no window or dialog, no administrator rights asked for (an elevated shell checks the same and the Switch layer is still needs_admin), and the window's settings are never changed. Listen (LLDP and CDP from the switch) is VibeLink's window's alone.",
+        "It never changes anything: no network setting, no lease renewed, no Wi-Fi connected or disconnected, no saved Wi-Fi password read, no captive portal or Settings page opened, no window or dialog, no administrator rights asked for (an elevated shell checks the same and the Switch layer is still needs_admin), and the window's settings are never changed. Listen (LLDP and CDP from the switch) is VibeLink's window's alone. VibeLink's own folders are named without Windows checking that they are there, so a profile kept on a server is never opened: with its local data folder there, start, status, stop and runs answer profile_off_pc, and an output inside its own folders is refused (own_folder).",
         "Window only: Listen (which switch, port and VLAN this jack is on: it captures LLDP and CDP with administrator rights; there is no listen command), Open portal, Location settings, Copy report, and the adapter the window remembers (here --adapter picks one per command).",
         "Private values: hardware addresses (this PC's card, the gateway's, the access point's BSSID: a BSSID locates a place to within metres) are masked to their maker part, IPv6 addresses that are global or carry a hardware address are masked, and adapters' GUIDs are left out unless --private, in every field, finding, verdict and in the --report file alike; mac_key and bssid_key (n1, n2, ...) tell masked addresses apart, handed out in order of first sight within one answer or one watch, never made from the address. A captive portal's URL is given as its host only (portal_host, path_hidden), with or without --private: its path can carry a session token.",
         "Windows 11 (24H2 and later) lets an app see Wi-Fi details only while location access is on for desktop apps. Before any Wi-Fi call it reads (only reads) Windows' location settings: off for this PC, this user, desktop apps or this program, the Wi-Fi layer says needs: location (wifi.needs) and no Wi-Fi call is made; the other layers are checked all the same. Nothing more is asked of Windows after a refusal: no retry, no Settings page, no prompt waited for.",
@@ -447,11 +449,13 @@ impl Services {
     }
 }
 
-/// The app's own folders, as the window has them (`host::paths()`), or a dev home's in a dev-hooks
-/// build with VIBELINK_DEV_HOME set, as the window's `main` takes it.
+/// The app's own folders, as the window has them but fetched without Windows checking that they
+/// are there (`host::paths_unverified`: a profile redirected to a share is never contacted;
+/// `own_on_pc_by` judges the text), or a dev home's in a dev-hooks build with VIBELINK_DEV_HOME
+/// set, as the window's `main` takes it.
 pub fn folders() -> crate::host::Paths {
     #[allow(unused_mut)]
-    let mut p = crate::host::paths();
+    let mut p = crate::host::paths_unverified();
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     if let Some(home) = std::env::var_os("VIBELINK_DEV_HOME").map(PathBuf::from) {
@@ -581,7 +585,13 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
 /// `run` does but print): 0 did everything asked, 1 did not, 2 the line was wrong.
 pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
     let cwd = svc.cwd.clone();
-    let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected: protected(svc), elevated: svc.elevated, cwd: cwd.clone() };
+    // An own folder that is not on this PC (a profile kept on a server) is never opened: left out
+    // of the folders the guard opens to protect, and an output inside it refused by its text.
+    let protected = protected(svc);
+    if let Some(refused) = off_pc_refusal(args, svc, &protected, &own_folders(svc).1, &dos_target) {
+        return refused;
+    }
+    let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected, elevated: svc.elevated, cwd: cwd.clone() };
     let prepare = |p: &core::Parsed| {
         // Live checks only: a panic on purpose, to see the hook answer (pe.rs). Never shipped.
         #[cfg(feature = "dev-hooks")]
@@ -686,6 +696,13 @@ fn line(p: &core::Parsed, cwd: &Path) -> Result<Line, Usage> {
 
 /// What the command came to.
 fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
+    // The background runs live in VibeLink's own runs folder (local data): one that is not on this
+    // PC is refused before anything there is opened.
+    if matches!(l, Line::Start(..) | Line::Detached { .. } | Line::Status(_) | Line::Stop(_) | Line::Runs(_))
+        && let Err(f) = own_data_here(svc)
+    {
+        return Outcome::fail(f);
+    }
     let r = match l {
         // core answers help and version itself.
         Line::Core => return Outcome { result: None, error: None },
@@ -721,9 +738,150 @@ impl Places for Services {
     }
 }
 
-/// The folders nothing is written into: VibeLink's own, and when elevated the system's.
+/// The folders nothing is written into: VibeLink's own that are on this PC (the guard opens them
+/// to compare), and when elevated the system's. An own folder off this PC is never opened: an
+/// output inside it is refused by its text (`off_pc_refusal`).
 fn protected(svc: &Services) -> Protected {
-    Protected::new(vec![svc.paths.config.clone(), svc.paths.local_data.clone()], svc.protect_system)
+    Protected::new(own_folders(svc).0, svc.protect_system)
+}
+
+// ---------- VibeLink's own folders off this PC (a profile kept on a server) ----------
+
+/// The state word of a command that needs VibeLink's own data folder when that folder is not on
+/// this PC.
+pub const PROFILE_OFF_PC: &str = "profile_off_pc";
+
+/// The guard's walk of one own folder (`walk`: from the drive down, each step looked at as itself,
+/// a junction judged by its target, nothing followed, any error but "not found" a refusal).
+fn walk_own(c: &Checked) -> Result<(), guard::WalkRefusal> {
+    guard::walk(c, guard::WalkRules { junctions: true, ..guard::WalkRules::default() }).map(|_| ())
+}
+
+/// Whether one of VibeLink's own folders is on this PC: its text passes the path rule with no
+/// server known, and `walk` judges every step local (or finds one not there: nothing past it can
+/// be reached; its text still protects it). A share, a mapped network drive, a link, a device, an
+/// odd name or a step that cannot be looked at is off this PC, and the folder is then never opened.
+fn own_on_pc_by(p: &Path, walk: &dyn Fn(&Checked) -> Result<(), guard::WalkRefusal>) -> bool {
+    let Ok(c) = guard::check_path(p, Path::new(""), &guard::NoPlaces) else { return false };
+    matches!(walk(&c), Ok(()) | Err(guard::WalkRefusal::Missing { .. }))
+}
+
+/// VibeLink's own folders (settings, local data) split: on this PC, and not.
+fn own_folders(svc: &Services) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    [svc.paths.config.clone(), svc.paths.local_data.clone()].into_iter().partition(|p| own_on_pc_by(p, &walk_own))
+}
+
+/// The refusal of a command that needs VibeLink's own data folder (its runs folder) when it is not
+/// on this PC; nothing there is opened.
+fn own_data_here(svc: &Services) -> Result<(), Failure> {
+    if own_on_pc_by(&svc.paths.local_data, &walk_own) {
+        return Ok(());
+    }
+    Err(Failure::refused("VibeLink's own data folder is not on this PC (a profile kept on a server), so it was not opened.", PROFILE_OFF_PC).with_path(&svc.paths.local_data))
+}
+
+/// What Windows' drive table says a drive letter is (`QueryDosDeviceW` on `X:`: the table of this
+/// logon session, read locally; nothing is opened or contacted): its first target, as units.
+fn dos_target(letter: u16) -> Option<Vec<u16>> {
+    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+    let name = [letter, u16::from(b':'), 0];
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: a NUL-ended device name and a buffer of the length given.
+    let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(n);
+    buf.truncate(end);
+    Some(buf)
+}
+
+/// A path's text for comparing with a folder off this PC, nothing opened: absolute and verbatim
+/// (`cli_guard::verbatim`, text), the verbatim prefix taken off (`\\?\UNC\srv` is `\\srv`), a drive
+/// letter that `table` maps to a share written as that share (`\Device\LanmanRedirector\;Z:…\srv\
+/// share`, the newer `\Device\Mup\;LanmanRedirector\;Z:…\srv\share`, `\??\UNC\srv\share` for a
+/// `subst` onto one) and a `subst` onto a local path followed (at most four times), then lower
+/// case with no trailing separator.
+fn share_key(p: &Path, table: &dyn Fn(u16) -> Option<Vec<u16>>) -> String {
+    use std::os::windows::ffi::OsStrExt;
+    let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let starts = |v: &[u16], pre: &str| v.len() >= pre.len() && String::from_utf16_lossy(&v[..pre.encode_utf16().count()]).eq_ignore_ascii_case(pre);
+    let mut v: Vec<u16> = guard::verbatim(p, Path::new("")).as_os_str().encode_wide().collect();
+    for _ in 0..4 {
+        if starts(&v, r"\\?\UNC\") {
+            v = [w(r"\\"), v[8..].to_vec()].concat();
+        } else if starts(&v, r"\\?\") {
+            v = v[4..].to_vec();
+        }
+        let letter = v.len() >= 2 && v[1] == u16::from(b':') && v[0] < 128 && (v[0] as u8).is_ascii_alphabetic();
+        let Some(target) = letter.then(|| table(v[0])).flatten() else { break };
+        let rest = v[2..].to_vec();
+        if starts(&target, r"\??\UNC\") {
+            v = [w(r"\\"), target[8..].to_vec(), rest].concat();
+            break;
+        }
+        if starts(&target, r"\??\") {
+            v = [target[4..].to_vec(), rest].concat();
+            continue;
+        }
+        // A redirector's name for the drive: the share follows its `\;X:<id>` part.
+        let t = String::from_utf16_lossy(&target);
+        if let Some(at) = t.rfind(r"\;").and_then(|i| t[i + 2..].find('\\').map(|j| i + 2 + j + 1)) {
+            v = [w(r"\\"), w(&t[at..]), rest].concat();
+        }
+        break;
+    }
+    String::from_utf16_lossy(&v).to_lowercase().trim_end_matches('\\').to_string()
+}
+
+/// `path` is one of `folders` or inside one, by text only (`share_key`, whole parts).
+fn inside_by_share(path: &Path, folders: &[PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> bool {
+    let k = share_key(path, table);
+    folders.iter().map(|f| share_key(f, table)).any(|f| !f.is_empty() && (k == f || k.strip_prefix(&f).is_some_and(|r| r.starts_with('\\'))))
+}
+
+/// The refusal of an output file inside an own folder that is not on this PC (`own_folders`'s
+/// second list), by its text alone (case-blind, whole parts, a mapped letter through its share
+/// from `table`: Windows' drive table, read locally), in core's shape (`own_folder`), before core
+/// runs: so a session connected to that server can never replace the window's files there.
+/// `--out` (the family's, or start's run file) is judged first and is not written when refused;
+/// a refused `--report` goes to a good family `--out`, as core does. None: core judges the line as
+/// always.
+fn off_pc_refusal(args: &[OsString], svc: &Services, protected: &Protected, off_pc: &[PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> Option<(String, i32)> {
+    if off_pc.is_empty() {
+        return None;
+    }
+    let p = core::parse(&APP, args).ok()?;
+    let inside = |v: &OsStr| guard::check_path(Path::new(v), &svc.cwd, svc).is_ok_and(|c| inside_by_share(c.as_path(), off_pc, table));
+    let command = Some(p.started_by().unwrap_or(p.name()));
+    let refusal = |option: &str, allowed: &[&str], v: &OsStr| core::render::<()>(&APP, svc.elevated, command, None, Some(&core::file_refusal(&APP, option, allowed, Path::new(v), guard::Refusal::OwnFolder)));
+    let opts: Vec<&core::Opt> = p.command.options.iter().chain(p.via.into_iter().flat_map(|w| w.options.iter())).collect();
+    // The family's `--out` (not on a hidden or started command, nor one that declares its own),
+    // or the command's own (start's run file).
+    let own_out = opts.iter().any(|o| o.name == "--out");
+    let family_out = !own_out && p.via.is_none() && !p.command.hidden;
+    let out = if own_out || family_out { p.text("--out") } else { None };
+    if let Some(v) = out
+        && inside(v)
+    {
+        return Some((refusal("--out", &[".json"], v), 1));
+    }
+    for o in opts.iter().filter(|o| o.name != "--out") {
+        let Type::File(allowed) = o.ty else { continue };
+        let Some(v) = p.text(o.name).filter(|v| inside(v)) else { continue };
+        let doc = refusal(o.name, allowed, v);
+        if family_out && let Some(ov) = out {
+            // As core: a refusal of another output file goes to a good family `--out`.
+            let overwrite = p.given("--overwrite");
+            if let Ok(c) = guard::check_path(Path::new(ov), &svc.cwd, svc)
+                && guard::check_output(&c, &[".json"], overwrite, protected, &*svc.probe).is_ok()
+            {
+                let _ = guard::write_output(&c, doc.as_bytes(), overwrite, protected);
+            }
+        }
+        return Some((doc, 1));
+    }
+    None
 }
 
 /// The path rule on a value as given (text only: nothing is opened). The one way to a `Checked`
