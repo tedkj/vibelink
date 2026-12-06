@@ -58,12 +58,12 @@ impl Watch {
         let mut handles = Vec::new();
         let mut h: HANDLE = std::ptr::null_mut();
         // SAFETY: the callback has the documented signature; `ctx` outlives the registration.
-        if unsafe { NotifyIpInterfaceChange(AF_UNSPEC, Some(on_iface), ctx, false, &mut h) } == 0 {
+        if unsafe { NotifyIpInterfaceChange(AF_UNSPEC, Some(on_iface), ctx, 0, &mut h) } == 0 {
             handles.push(h);
         }
         let mut h: HANDLE = std::ptr::null_mut();
         // SAFETY: as above.
-        if unsafe { NotifyUnicastIpAddressChange(AF_UNSPEC, Some(on_addr), ctx, false, &mut h) } == 0 {
+        if unsafe { NotifyUnicastIpAddressChange(AF_UNSPEC, Some(on_addr), ctx, 0, &mut h) } == 0 {
             handles.push(h);
         }
         Watch { handles, _cb: cb }
