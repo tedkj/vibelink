@@ -1,6 +1,8 @@
 //! Listen: the one step that needs admin rights, in a short-lived helper. The app never runs
 //! elevated. It creates a named pipe first (`\\.\pipe\vibelink-<128-bit random>`, one instance,
-//! a DACL for the current user's SID only, remote clients rejected), then relaunches its own exe
+//! a DACL for the current user's SID plus elevated Administrators, since a standard user who
+//! types an administrator's password gets a helper running as that administrator; remote
+//! clients rejected), then relaunches its own exe
 //! with `ShellExecuteExW` verb `runas`: `VibeLink.exe --capture <ifIndex> <pipe>` (one UAC
 //! prompt; declining changes nothing else). The client that connects must be that very process
 //! (`GetNamedPipeClientProcessId` against the PID ShellExecuteEx returned) running this very exe
@@ -444,20 +446,16 @@ mod sys {
         ok && e.TokenIsElevated != 0
     }
 
-    /// A security descriptor whose DACL allows only the current user (read and write).
-    struct UserOnly {
-        _token_user: Vec<u64>,
-        _acl: Vec<u64>,
-        sd: Box<SECURITY_DESCRIPTOR>,
-    }
-
-    fn user_only() -> Option<UserOnly> {
+    /// This process's user as a SID string ("S-1-5-21-..."), None when it cannot be read.
+    pub fn user_sid() -> Option<String> {
+        use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
         let mut tok: HANDLE = std::ptr::null_mut();
         // SAFETY: the current process's token, query only; closed below.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) } == 0 {
             return None;
         }
         let mut need = 0u32;
+        // SAFETY: a size query (no buffer), then a buffer of the size it gave; the token is ours.
         unsafe { GetTokenInformation(tok, TokenUser, std::ptr::null_mut(), 0, &mut need) };
         let mut tu = vec![0u64; (need as usize).div_ceil(8).max(8)];
         let ok = unsafe { GetTokenInformation(tok, TokenUser, tu.as_mut_ptr().cast(), (tu.len() * 8) as u32, &mut need) } != 0;
@@ -465,30 +463,32 @@ mod sys {
         if !ok {
             return None;
         }
-        // SAFETY: the buffer holds a TOKEN_USER written by the call above.
-        let sid = unsafe { (*(tu.as_ptr() as *const TOKEN_USER)).User.Sid };
-        let sid_len = unsafe { GetLengthSid(sid) } as usize;
-        let acl_len = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>() + sid_len;
-        let mut acl = vec![0u64; acl_len.div_ceil(8)];
-        let pacl = acl.as_mut_ptr() as *mut ACL;
-        // SAFETY: an ACL buffer of `acl_len` bytes; one ACE for the user's SID.
+        // SAFETY: the buffer holds a TOKEN_USER written by the call above; the string comes
+        // from the system, is NUL-terminated and is freed with LocalFree once copied.
         unsafe {
-            if InitializeAcl(pacl, acl_len as u32, ACL_REVISION) == 0 || AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_READ | GENERIC_WRITE, sid) == 0 {
+            let sid = (*(tu.as_ptr() as *const TOKEN_USER)).User.Sid;
+            let mut s: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(sid, &mut s) == 0 || s.is_null() {
                 return None;
             }
+            let n = (0..).take_while(|&i| *s.add(i) != 0).count();
+            let out = String::from_utf16_lossy(std::slice::from_raw_parts(s, n));
+            LocalFree(s as HLOCAL);
+            Some(out)
         }
-        let mut sd: Box<SECURITY_DESCRIPTOR> = Box::new(unsafe { std::mem::zeroed() });
-        let psd = (&mut *sd as *mut SECURITY_DESCRIPTOR).cast();
-        // SAFETY: a descriptor in our memory, the DACL above (both outlive the pipe's creation).
-        unsafe {
-            if InitializeSecurityDescriptor(psd, 1 /* SECURITY_DESCRIPTOR_REVISION */) == 0 || SetSecurityDescriptorDacl(psd, 1, pacl, 0) == 0 {
-                return None;
-            }
-        }
-        Some(UserOnly { _token_user: tu, _acl: acl, sd })
     }
 
-    /// The app's end of the pipe: one instance, overlapped, user-only, no remote clients.
+    /// The pipe's permissions: the current user, and elevated Administrators. When a standard
+    /// user types an administrator's password at the UAC prompt, the helper runs as that
+    /// administrator, not as the user; the Administrators entry lets it connect. It counts only
+    /// in an elevated token (in a standard one the group is deny-only), and the real gate stays
+    /// the check that the client is the very process the app launched, running this exe.
+    pub fn pipe_sddl(user_sid: &str) -> String {
+        format!("D:P(A;;GA;;;{user_sid})(A;;GA;;;BA)")
+    }
+
+    /// The app's end of the pipe: one instance, overlapped, the current user (and elevated
+    /// Administrators) only, no remote clients.
     pub struct Server {
         pub h: HANDLE,
         pub name: String,
@@ -507,8 +507,15 @@ mod sys {
     pub fn create() -> Result<Server, String> {
         let r = random16().ok_or("no random numbers from the system")?;
         let name = pipe_name(&r);
-        let sec = user_only().ok_or("the pipe's access rules could not be made")?;
-        let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: (&*sec.sd as *const SECURITY_DESCRIPTOR) as *mut _, bInheritHandle: 0 };
+        use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+        let sid = user_sid().ok_or("this account's identity could not be read")?;
+        let sddl = crate::host::wide(&pipe_sddl(&sid));
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated SDDL string; the descriptor is freed with LocalFree below.
+        if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()) } == 0 {
+            return Err("the pipe's access rules could not be made".into());
+        }
+        let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd, bInheritHandle: 0 };
         let w = crate::host::wide(&name);
         // SAFETY: a NUL-terminated name and attributes that live through the call.
         let h = unsafe {
@@ -523,9 +530,11 @@ mod sys {
                 &sa,
             )
         };
-        drop(sec);
+        let made = std::io::Error::last_os_error();
+        // SAFETY: allocated by the conversion above, no longer used.
+        unsafe { LocalFree(sd as HLOCAL) };
         if h == INVALID_HANDLE_VALUE {
-            return Err(format!("the pipe did not open ({})", std::io::Error::last_os_error()));
+            return Err(format!("the pipe did not open ({made})"));
         }
         Ok(Server { h, name })
     }

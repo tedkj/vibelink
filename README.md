@@ -46,10 +46,12 @@ stay on your PC. It doesn't run as admin: Listen is the one exception, below.
 
 ## What it connects to
 
-Your router, your DNS servers and Cloudflare's 1.1.1.1 (only to word the verdict, "yours doesn't
-answer, 1.1.1.1 does"), the time server Windows uses (or time.windows.com), and Microsoft's own
-online test (`www.msftconnecttest.com`, the one Windows uses), at start and when the network
-changes. About's "Check this install" fetches a signed release list from getvibeware.com, only
+Your router, your DNS servers, the time server Windows uses (or time.windows.com), and
+Microsoft's own online test (`www.msftconnecttest.com`, the one Windows uses, and
+`ipv6.msftconnecttest.com` when the adapter has a global IPv6 address), at start and when the network changes.
+The DNS question is for `dns.msftncsi.com`, the name Windows' own check uses. Cloudflare's
+1.1.1.1 is asked the same question on every check, beside your own DNS servers, so the verdict
+can say "yours doesn't answer, 1.1.1.1 does". About's "Check this install" fetches a signed release list from getvibeware.com, only
 when you press it. No accounts, no ads, nothing sent about you.
 
 ## From a script or an AI agent
@@ -77,9 +79,10 @@ elevated, in Windows, Program Files or a Startup folder), or when a file is alre
 
 Without `--adapter`, `check` and `watch` take the adapter the default route goes through (the one
 in use), not the one the window remembers; two adapters with the same name are refused, never
-guessed at. `check` contacts what the window contacts, once: your DNS servers, Cloudflare's
-1.1.1.1, your gateway, Windows' time server (time.windows.com unless set otherwise) and
-`www.msftconnecttest.com`; a server name of one label (no dot) that Windows Time is set to may go
+guessed at. `check` contacts what the window contacts, once: your DNS servers and Cloudflare's
+1.1.1.1 (both asked for `dns.msftncsi.com`), your gateway, Windows' time server
+(time.windows.com unless set otherwise), `www.msftconnecttest.com` and, with a global IPv6 address,
+`ipv6.msftconnecttest.com`; a server name of one label (no dot) that Windows Time is set to may go
 out by LLMNR or mDNS to every device on the local network, as for any app on this PC. A watch does
 that at every check: on its clock (`--every 30s` is 2 880 checks a day) and after changes of its
 adapter (30 an hour at most), so at most 3 600 checks a day. `adapters` sends nothing. Listening for the switch (LLDP and CDP) needs administrator rights,

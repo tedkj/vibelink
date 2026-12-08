@@ -159,12 +159,18 @@ impl Answer {
     }
 }
 
-fn query_id() -> u16 {
-    use std::sync::atomic::{AtomicU16, Ordering};
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    let seed = (std::process::id() as u16).wrapping_mul(40503);
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) as u16;
-    seed ^ t ^ NEXT.fetch_add(1, Ordering::Relaxed).wrapping_mul(7919)
+/// A query's ID: 16 bits from the system's random source, so a sender who cannot see the
+/// question cannot guess the ID of its answer. None when the system gives no random numbers.
+fn query_id() -> Option<u16> {
+    use windows_sys::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    // SAFETY: a 2-byte buffer and its length; the system's preferred generator.
+    id_from(|b| unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), b.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) } == 0)
+}
+
+/// The ID as `fill` gives it: two bytes, nothing mixed in. None when `fill` could not.
+fn id_from(fill: impl FnOnce(&mut [u8; 2]) -> bool) -> Option<u16> {
+    let mut b = [0u8; 2];
+    fill(&mut b).then(|| u16::from_le_bytes(b))
 }
 
 /// Ask `server` (port 53) for `name`: `tries` tries of `wait` each. The socket is connected to
@@ -180,7 +186,7 @@ pub fn ask(server: SocketAddr, name: &str, wait: Duration, tries: u8) -> Answer 
     }
     let mut buf = vec![0u8; 4096];
     for t in 1..=tries.max(1) {
-        let id = query_id();
+        let Some(id) = query_id() else { return Answer::Failed("no random numbers from the system".into()) };
         let q = build_query(id, name);
         let t0 = Instant::now();
         if let Err(e) = sock.send(&q) {
