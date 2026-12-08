@@ -1,6 +1,6 @@
 [package]
 name = "vibelink"
-version = "0.2.2-preview"
+version = "0.2.3"
 description = "VibeLink: Plug in and see which switch, port and VLAN you are on, and the first thing on the network that is broken."
 authors = ["Ted K. Johansen"]
 license = "AGPL-3.0-only"
