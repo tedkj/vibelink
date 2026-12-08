@@ -37,7 +37,8 @@ stay on your PC. It doesn't run as admin: Listen is the one exception, below.
   switch for about a minute, then exits. Everything it hears is read by the normal, unelevated
   app. Listen needs Windows 11 24H2 or Windows Server 2025. The helper is this same program,
   VibeLink.exe, started again with administrator rights. The Windows prompt shows its publisher.
-  Check it before you agree.
+  Check it before you agree. It also works when a standard user types an administrator's name and
+  password (or PIN) at the Windows prompt.
 - **Wi-Fi details** need Windows' location permission on newer Windows; without it VibeLink says
   so and offers the settings page, and the other rows carry on.
 - **Keeps:** settings in `%APPDATA%\com.tedkj.vibelink`.
