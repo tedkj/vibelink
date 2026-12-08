@@ -35,14 +35,18 @@ stay on your PC. It doesn't run as admin: Listen is the one exception, below.
 
 - **Admin rights:** only for Listen. Windows asks once, and a short-lived helper listens for the
   switch for about a minute, then exits. Everything it hears is read by the normal, unelevated
-  app. Listen needs Windows 11 24H2 or Windows Server 2025.
+  app. Listen needs Windows 11 24H2 or Windows Server 2025. The helper is this same program,
+  VibeLink.exe, started again with administrator rights. The Windows prompt shows its publisher.
+  Check it before you agree.
 - **Wi-Fi details** need Windows' location permission on newer Windows; without it VibeLink says
   so and offers the settings page, and the other rows carry on.
-- **Keeps:** settings in `%APPDATA%\com.tedkj.vibelink`. Uninstalling leaves them, so a reinstall
-  finds them where they were; delete the folder if you want them gone.
+- **Keeps:** settings in `%APPDATA%\com.tedkj.vibelink`.
 - Its command line's background watches (`VibeLink-cli.exe start watch`) keep their run files,
   locks and temporary files in `%LOCALAPPDATA%\com.tedkj.vibelink\runs` (run files go after 30
   days).
+- **Uninstalling** removes the two exes, the licence files, the Start menu shortcut and the
+  uninstall entry. The settings folder and `%LOCALAPPDATA%\com.tedkj.vibelink` stay, so a
+  reinstall finds them where they were. Delete them if you want them gone.
 
 ## What it connects to
 
@@ -53,6 +57,10 @@ The DNS question is for `dns.msftncsi.com`, the name Windows' own check uses. Cl
 1.1.1.1 is asked the same question on every check, beside your own DNS servers, so the verdict
 can say "yours doesn't answer, 1.1.1.1 does". About's "Check this install" fetches a signed release list from getvibeware.com, only
 when you press it. No accounts, no ads, nothing sent about you.
+
+The signature part of "Check this install" stays offline, so it does not ask whether the signing
+certificate was revoked. It compares each file with the signed release list instead. An old copy
+of that list can hide that a newer version exists. It cannot make a changed file pass.
 
 ## From a script or an AI agent
 
@@ -98,6 +106,10 @@ portal is named by its host only, always: its path can carry a session token. On
 and later the command line reads Windows' location setting first (only reads it); when it is off,
 the Wi-Fi layer says `needs: "location"` without a single Wi-Fi call and the other layers are
 checked as usual.
+
+A background watch (`start watch`) leaves the terminal's job when the job allows it, so it keeps
+running after the terminal closes. `stop <id>` ends it. With `--out <file> --overwrite`, the old
+file is gone once the watch starts.
 
 A real run (trimmed), on a laptop whose cable is unplugged:
 
@@ -148,9 +160,13 @@ SHA-256 with the one on the release page:
 Get-FileHash .\VibeLink_0.2.2-preview_x64-setup.exe
 ```
 
+Builds are not reproducible yet. The hash and the signature show that your download is the
+published file. They do not show that it was built from this source.
+
 ## Building from source
 
-You need a current stable Rust toolchain on Windows (the MSVC target).
+You need Rust on Windows (the MSVC target). `rust-toolchain.toml` pins version 1.99.1, and
+rustup picks it up by itself.
 
 ```sh
 cargo build --release --locked
@@ -161,6 +177,13 @@ The app is then at `target\release\vibelink.exe`, its command line at
 
 `vendor/` holds no crates: Slint 1.19.1 has the repaint fix the app once patched in;
 `vendor/README.md` says what it was.
+
+The test suites are kept out of this repository. Comments in the code that name a file under
+`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of DECISIONS point to
+the author's own notes, which are not published. `cli_guard.rs`, `cli_core.rs` and `cli_runs.rs`
+are the same files in every VibeWare app that has them, byte for byte. Not every app uses every
+part of them. `cargo audit` reports 0 vulnerabilities and a handful of "unmaintained" notices for
+crates the UI toolkit (Slint) pulls in.
 
 ### Building the installer
 
