@@ -118,7 +118,7 @@ A real run (trimmed), on a laptop whose cable is unplugged:
 > VibeLink-cli.exe check --adapter ethernet
 {
   "app": "vibelink",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "contract": 2,
   "elevated": false,
   "command": "check",
@@ -158,7 +158,7 @@ Windows SmartScreen may still warn until it has built up reputation. Compare the
 SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibeLink_0.2.3_x64-setup.exe
+Get-FileHash .\VibeLink_0.2.4_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
@@ -182,7 +182,7 @@ The app is then at `target\release\vibelink.exe`, its command line at
 The test suites are kept out of this repository. Comments in the code that name a file under
 `tests/` refer to them. Mentions of DECISIONS in comments point to
 the author's own notes, which are not published. The command line's shared plumbing
-(`cli_guard`, `cli_core` and `cli_runs`) is the `vibeware-cli` library, the same for every
+(`cli_guard`, `cli_core` and `cli_runs`) is the [`vibeware-cli`](https://github.com/tedkj/vibeware-cli) library, the same for every
 VibeWare app. Not every app uses every part of it. `cargo audit` reports 0 vulnerabilities and a handful of "unmaintained" notices for
 crates the UI toolkit (Slint) pulls in.
 
