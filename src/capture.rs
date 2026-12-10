@@ -1,6 +1,6 @@
 //! The helper's capture (elevated, no window): Pktmon on one adapter's miniport, filtered to
 //! LLDP (EtherType 0x88CC) and CDP (destination 01-00-0C-CC-CC-CC), received frames only,
-//! forwarded raw over the pipe when they are real LLDP or CDP sent to their group addresses, a few per sender (`Budget`, SNB1, RW5, APC4). Every Pktmon handle is closed on every way out (`Session`'s
+//! forwarded raw over the pipe when they are real LLDP or CDP sent to their group addresses, a few per sender (`Budget`). Every Pktmon handle is closed on every way out (`Session`'s
 //! Drop), and the frames' shared buffer outlives the stream that writes into it.
 
 #![cfg(windows)]
@@ -22,7 +22,7 @@ struct Shared {
 
 /// The stream's `user_context`: a reference of its own to `s`, never given back, so `Shared`
 /// outlives every callback, even one Pktmon is still running or has yet to run after
-/// `PacketMonitorCloseRealtimeStream` returns (FA1). The API reference does not say that close
+/// `PacketMonitorCloseRealtimeStream` returns. The API reference does not say that close
 /// waits for in-flight callbacks, so nothing here relies on it: one `Shared` (at most 32 queued
 /// frames, the budget's cap) leaks per capture, and the helper captures once and exits.
 fn callback_context(s: &Arc<Shared>) -> *mut c_void {
@@ -58,7 +58,7 @@ struct Queue {
     frames: Vec<Vec<u8>>,
 }
 
-/// One received frame into the queue, if the budget lets it in (SNB1, RW5, APC4): only real LLDP
+/// One received frame into the queue, if the budget lets it in: only real LLDP
 /// and CDP to their group addresses, a few per sender. Counted here, on Pktmon's thread, so a
 /// flood between two of the loop's reads never takes the place of the switch's frame; the
 /// budget holds the queue to `MAX_FRAMES` in all.
@@ -124,7 +124,7 @@ pub fn run(if_index: u32, c: &Client) {
     let desc_len = row.Description.iter().position(|&u| u == 0).unwrap_or(row.Description.len());
     let desc = String::from_utf16_lossy(&row.Description[..desc_len]);
     let Some(api) = pktmon::load() else { return fail(c, stage::LOAD, 0) };
-    // The callbacks' reference is never given back (`callback_context`, FA1), so they never see it gone.
+    // The callbacks' reference is never given back (`callback_context`), so they never see it gone.
     let shared = Arc::new(Shared::default());
     let mut s = Session { api: &api, pm: std::ptr::null_mut(), session: std::ptr::null_mut(), stream: std::ptr::null_mut(), active: false };
     // SAFETY (this block): every call is Pktmon's documented API with handles it made and
@@ -186,7 +186,7 @@ pub fn run(if_index: u32, c: &Client) {
     }
     let t0 = Instant::now();
     loop {
-        // No early stop on a used-up budget (RW5): the Listen runs its 65 s.
+        // No early stop on a used-up budget: the Listen runs its 65 s.
         let batch: Vec<Vec<u8>> = shared.frames.lock().map(|mut q| std::mem::take(&mut q.frames)).unwrap_or_default();
         for raw in batch {
             if !c.send(&Msg::Frame { raw }) {

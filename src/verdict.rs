@@ -30,9 +30,9 @@ pub fn verdict(layers: &[Layer], ipv6_works: bool) -> Verdict {
     }
     let fail = layers.iter().find(|l| l.state == State::Fail);
     // Every other broken layer that is a fault of its own is named too, right after the first
-    // ("Also: …"): a second fault may have nothing to do with the first (LINK-3). A chain layer
+    // ("Also: …"): a second fault may have nothing to do with the first. A chain layer
     // below a failed chain layer is its consequence (no DHCP: no DNS server, no internet), so it
-    // is not named again; its row still says its own state (R-LINK-2).
+    // is not named again; its row still says its own state.
     let first_chain_fail = layers.iter().find(|l| l.state == State::Fail && CHAIN.contains(&l.id)).map(|l| l.id);
     let independent = |l: &&Layer| !CHAIN.contains(&l.id) || Some(l.id) == first_chain_fail;
     let also = |l: &Layer| format!("Also: {}", l.say.clone().unwrap_or_else(|| format!("{} is broken.", l.id.name())));

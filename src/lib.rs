@@ -67,7 +67,7 @@ impl Prefs {
         if !matches!(self.theme.as_deref(), None | Some("dark") | Some("light")) {
             self.theme = None;
         }
-        // Bytes, not a &str slice: a multi-byte character can never split a slice here (C48).
+        // Bytes, not a &str slice: a multi-byte character can never split a slice here.
         let guid = |g: &str| {
             let b = g.as_bytes();
             b.len() == 38 && b[0] == b'{' && b[37] == b'}' && b[1..37].iter().all(|c| c.is_ascii_hexdigit() || *c == b'-')

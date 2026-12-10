@@ -2,7 +2,7 @@
 //! neighbour per protocol and sender (the newest frame wins), and what they mean together:
 //! the switch's name, the port, the VLANs, power, and where the switch and this NIC disagree
 //! (duplex, native VLAN). When several devices speak one protocol, that protocol names no
-//! switch: each is shown, with a warning (SNB1). Pure: frames in, words out.
+//! switch: each is shown, with a warning. Pure: frames in, words out.
 
 use crate::cdp::{self, Cdp};
 use crate::frame::{self, Kind, Mac};
@@ -43,13 +43,13 @@ impl Heard {
 
 /// The most senders kept per protocol (a hub or an unmanaged switch can pass on several). Each
 /// protocol has its own share, so CDP, which anyone in the VLAN can send, never crowds out the
-/// switch's LLDP (SNB1).
+/// switch's LLDP.
 pub const MAX_NEIGHBOURS: usize = 8;
 
 /// Take one frame: LLDP and CDP from anyone but this NIC (Windows' own LLDP agent may send
 /// some) are kept, a newer frame from the same sender and protocol replaces the older one.
 /// A sender is its source MAC: a device that copies the switch's MAC is the switch here, and
-/// layer 2 has no way to tell (RW6, DECISIONS "A copied MAC is one sender").
+/// layer 2 has no way to tell.
 /// What was taken, if anything.
 pub fn take(heard: &mut Vec<Heard>, raw: &[u8], own: Option<Mac>, at_s: u32) -> Option<Proto> {
     let (src, tag, said) = match frame::classify(raw).ok()? {
@@ -96,12 +96,12 @@ pub struct Summary {
     pub flags: Vec<String>,
     /// The LLDP neighbour said goodbye (TTL 0).
     pub shutdown: bool,
-    /// More than one device spoke the same protocol: that protocol names no switch (SNB1).
+    /// More than one device spoke the same protocol: that protocol names no switch.
     pub crowd: bool,
 }
 
 /// The one LLDP sender's word; None when there is none, or more than one (then nobody can tell
-/// which is the switch, and taking the first would let whoever speaks first be it: SNB1).
+/// which is the switch, and taking the first would let whoever speaks first be it).
 fn only_lldp(h: &[Heard]) -> Option<&Lldp> {
     let mut it = h.iter().filter_map(|x| match &x.said {
         Said::Lldp(l) => Some(l),

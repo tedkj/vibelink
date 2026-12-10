@@ -22,7 +22,7 @@ use crate::text::{clean, mac_text};
 use crate::wifi::{self, Wifi};
 use std::net::{IpAddr, Ipv6Addr};
 
-/// What kind of private value a detail holds (F10), marked where it is read.
+/// What kind of private value a detail holds, marked where it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Private {
     /// A hardware address: this PC's card, the gateway's, the access point's (BSSID).
@@ -1114,7 +1114,7 @@ pub fn rows(b: &Basics, p: Probes, switch: &dyn Fn() -> Layer, now: i64, clock: 
             _ if b.gone() => Layer::skipped(id, "the adapter is gone"),
             _ if !up => Layer::skipped(id, "no link"),
             // The addresses could not be read: what the gateway and DNS are is unknown, never
-            // "none" (C23).
+            // "none".
             LayerId::Gateway | LayerId::Dns if b.ip.is_err() => {
                 let mut l = Layer::new(id, State::Unknown, "Not checked: the addresses could not be read");
                 l.say = Some(format!("{} could not be checked: the addresses could not be read.", id.name()));

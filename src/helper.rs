@@ -64,13 +64,13 @@ pub mod stage {
 }
 
 /// Why the helper ended. There is no "full": a used-up share drops frames, it never ends the
-/// Listen early (RW5).
+/// Listen early.
 pub mod done {
     pub const TIME: u8 = 1;
     pub const STOP: u8 = 2;
 }
 
-/// What the helper forwards (SNB1, RW5, APC4): only LLDP sent to LLDP's group addresses and CDP
+/// What the helper forwards: only LLDP sent to LLDP's group addresses and CDP
 /// sent to Cisco's multicast, counted per sender (it reads the headers, never the PDU; DTP, UDLD
 /// and VTP to that multicast are not forwarded and count for nothing): at most `PER_SENDER`
 /// frames from each, and at most `SENDERS` senders per
@@ -79,8 +79,8 @@ pub mod done {
 /// own share only: the switch's frame 30 s later still gets through, and the app warns about
 /// two claimants. Many made-up senders fill the group's senders, and the app then warns about
 /// "at least 8". Nothing here ends the Listen: once a share is used, frames are dropped and the
-/// capture runs its 65 s. A device that copies another's source MAC is the same sender here
-/// (DECISIONS, "Who is the switch").
+/// capture runs its 65 s. A device that copies another's source MAC is the same sender
+/// here.
 #[derive(Debug, Default)]
 pub struct Budget {
     /// (group, source MAC, frames forwarded).
@@ -97,7 +97,7 @@ impl Budget {
     /// and real CDP (`frame::classify`, which reads the headers and never the PDU). DTP, UDLD
     /// and VTP come from the switch's own port MAC to Cisco's multicast too, and Pktmon's CDP
     /// filter is the destination only, so counted they would use up the switch's share before
-    /// its CDP (APC4).
+    /// its CDP.
     pub fn admit(&mut self, raw: &[u8]) -> bool {
         use crate::frame::{Group, Kind};
         let (group, src) = match crate::frame::classify(raw) {
@@ -211,7 +211,7 @@ impl Decoder {
                 KIND_HELLO if len == 4 => Msg::Hello { pid: u32::from_le_bytes(p[..4].try_into().unwrap()) },
                 KIND_STARTED if len == 0 => Msg::Started,
                 // Any size up to the cap: a runt is the parser's to drop (`frame::classify`), not a
-                // reason to end the Listen (LINK-4).
+                // reason to end the Listen.
                 KIND_FRAME => Msg::Frame { raw: p },
                 KIND_ERROR if len == 5 => Msg::Error { stage: p[0], code: u32::from_le_bytes(p[1..5].try_into().unwrap()) },
                 KIND_DONE if len == 1 => Msg::Done { reason: p[0] },
@@ -243,7 +243,7 @@ impl Decoder {
 
 /// The capture helper's command line, `--capture <ifIndex> <pipe>`: the one copy of its shape.
 /// Listen's elevated relaunch passes it (joined with spaces: no part has one) and the pe test
-/// starts the exe with it, so the two can't drift apart (review RRC-1).
+/// starts the exe with it, so the two can't drift apart.
 pub fn capture_args(if_index: u32, pipe: &str) -> [String; 3] {
     ["--capture".into(), if_index.to_string(), pipe.into()]
 }
@@ -486,8 +486,8 @@ mod sys {
         }
     }
 
-    /// The path the elevated helper is started from: this exe's final path on its volume
-    /// (R-LINK-1). The elevated token is another logon session with its own drive letters, so a
+    /// The path the elevated helper is started from: this exe's final path on its volume.
+    /// The elevated token is another logon session with its own drive letters, so a
     /// subst or mapped letter the app was started through does not exist there; a junction is
     /// resolved too. Falls back to `own_exe()` when the final path cannot be had.
     pub fn launch_path() -> Option<Vec<u16>> {

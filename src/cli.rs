@@ -17,7 +17,7 @@
 //!
 //! What it never does: Listen (LLDP/CDP) needs administrator rights and stays in the window (the
 //! Switch layer says `needs: listen`, state `needs_admin`); no portal is opened, no Settings page.
-//! Private values (F10): hardware addresses (this PC's card, the gateway's, the access point's
+//! Private values: hardware addresses (this PC's card, the gateway's, the access point's
 //! BSSID) are masked to their maker part, IPv6 addresses that are global or carry a hardware
 //! address are masked, and adapters' GUIDs left out, unless `--private`; the layers are BUILT
 //! masked (`layers::Show`, marked at the source by `layers::Private`), so a finding, a verdict or
@@ -725,7 +725,7 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
 //
 // Output files (`--out`, `--report`, `start --out`) are core's: checked before the command runs,
 // written with the guard's writers. VibeLink judges only the run files it reads (`status <file>`,
-// a recorded place: `check`, the path rule's text test, F13) and the run file's place as a
+// a recorded place: `check`, the path rule's text test) and the run file's place as a
 // background copy takes it (`run_file_place`). It remembers no places, so a share path passes
 // only on a server with a drive letter mapped to it.
 
@@ -845,7 +845,7 @@ fn consent_value(hklm: bool, sub: &str) -> Option<String> {
     String::from_utf16(&buf[..n]).ok()
 }
 
-/// The location gate, before any WLAN call (F8; VibeWiFi's): Windows' location consent as the
+/// The location gate, before any WLAN call (VibeWiFi's): Windows' location consent as the
 /// registry holds it, read only. Off for the PC (HKLM), for this user, for desktop apps
 /// (`NonPackaged`, HKLM or HKCU), or for this exe itself (its own `NonPackaged` entry, its path
 /// with `#` for `\\`): why, and no WLAN call is made. Allowed, missing or unreadable: None (a
@@ -908,7 +908,7 @@ fn medium_word(m: Medium) -> &'static str {
     }
 }
 
-/// Keys for hardware addresses (F11): `n1`, `n2`, ... in the order each is first seen, never made
+/// Keys for hardware addresses: `n1`, `n2`, ... in the order each is first seen, never made
 /// from the address; at most `KEYS_MAX` (an address past them has none).
 #[derive(Default)]
 struct Keys {
@@ -1355,7 +1355,7 @@ fn check_json(r: &Run, look: &Look, svc: &Services) -> J {
 }
 
 /// The window's report (Save report: `report::build`, CRLF lines) of a check, from its masked
-/// rows: whatever the JSON withholds, the file withholds too (F12).
+/// rows: whatever the JSON withholds, the file withholds too.
 fn report_text(r: &Run, svc: &Services) -> String {
     let when = (svc.local)(r.checked_ms.div_euclid(1000));
     crate::host::clipboard_text(&crate::report::build(&r.adapter.label(), &when, &r.verdict, &r.layers, &[], crate::VERSION))
@@ -2315,7 +2315,7 @@ fn not_run_file(p: &Path) -> Failure {
 }
 
 /// A run whose copy is gone (killed, or ended by a crash the panic hook could not mark), settled
-/// (F22, `cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
+/// (`cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
 /// own typed fields with state failed and error io `ended_unfinished`. None when it could not be.
 fn settle_dead(cfg: &cli_runs::Config, host: &RunHost, id: &str) -> Option<cli_runs::Settle> {
     let rewrite = |rf: &cli_runs::RunFile| -> cli_runs::Settled {

@@ -4,7 +4,7 @@
 
 /// Characters that change how the text around them reads without showing themselves: controls,
 /// bidirectional embeddings, overrides, isolates and marks, zero-width spaces and line
-/// separators, the soft hyphen and the Unicode tag characters (U+E0000..U+E007F, LINK-5). The
+/// separators, the soft hyphen and the Unicode tag characters (U+E0000..U+E007F). The
 /// joiners U+200C (ZWNJ) and U+200D (ZWJ) are not among them: emoji sequences and Persian, Arabic
 /// and Indic names need them (family rule, 2026-10-20).
 pub fn invisible(c: char) -> bool {

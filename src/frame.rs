@@ -49,7 +49,7 @@ pub enum Group {
 
 /// The frame's destination as a group address Listen takes, read from its first 6 bytes only.
 /// None for anything else: LLDP sent to this PC's own address or to broadcast is not LLDP from
-/// the switch, it is a host pretending (SNB1).
+/// the switch, it is a host pretending.
 pub fn group_of(f: &[u8]) -> Option<Group> {
     let d = f.get(..6)?;
     if LLDP_DESTS.iter().any(|m| m == d) {
@@ -84,7 +84,7 @@ pub fn classify(f: &[u8]) -> Result<Kind<'_>, Bad> {
     }
     at += 2;
     if ty == ETHERTYPE_LLDP {
-        // LLDP only to its own group addresses (SNB1).
+        // LLDP only to its own group addresses.
         if group_of(f) != Some(Group::Lldp) {
             return Ok(Kind::Other);
         }

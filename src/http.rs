@@ -85,7 +85,7 @@ fn dechunk(mut b: &[u8]) -> Vec<u8> {
         let size_text = std::str::from_utf8(&b[..nl]).unwrap_or("").split(';').next().unwrap_or("").trim();
         let Ok(n) = usize::from_str_radix(size_text, 16) else { break };
         b = &b[nl + 2..];
-        // Checked: the peer's size has up to 16 hex digits (IN-VibeLink-1).
+        // Checked: the peer's size has up to 16 hex digits.
         if n == 0 || out.len().checked_add(n).is_none_or(|t| t > CAP) {
             break;
         }

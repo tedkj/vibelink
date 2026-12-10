@@ -79,9 +79,9 @@ mod sys {
         let buf = reply.as_mut_ptr().cast::<core::ffi::c_void>();
         let opt = IP_OPTION_INFORMATION { Ttl: 64, ..Default::default() };
         let t0 = Instant::now();
-        // Each send's last-error is read on the very next line, before anything else runs (FA4).
+        // Each send's last-error is read on the very next line, before anything else runs.
         // The synchronous form hands the reply back already parsed, so nothing parses it again:
-        // `Icmp6ParseReplies` is for the event/APC form only (FA3).
+        // `Icmp6ParseReplies` is for the event/APC form only.
         let (n, err, from, status) = match ip {
             IpAddr::V4(d) => {
                 // SAFETY: a synchronous call writing at most `bytes` into `buf`.

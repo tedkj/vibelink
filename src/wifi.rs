@@ -282,7 +282,7 @@ mod sys {
             return None;
         }
         // SAFETY: the list is dwTotalSize bytes of the API's memory; only the entries that fit in
-        // it are read, whatever dwNumberOfItems says (SNB8).
+        // it are read, whatever dwNumberOfItems says.
         let out = unsafe {
             let first = std::mem::offset_of!(WLAN_BSS_LIST, wlanBssEntries);
             let n = super::entries_that_fit((*list).dwTotalSize as usize, (*list).dwNumberOfItems as usize, first, std::mem::size_of::<WLAN_BSS_ENTRY>());

@@ -283,7 +283,7 @@ pub unsafe fn enumerate(api: &Api, h: Handle) -> Result<Listed, i32> {
 
 /// The SPEC_SIZE bytes a DataSources pointer `p` names inside `bytes` (which start at address
 /// `base`), or None when they do not lie wholly inside. Checked arithmetic and a slice `get`:
-/// no pointer value, near the top of the address space included, can panic (IN-VibeLink-2).
+/// no pointer value, near the top of the address space included, can panic.
 fn spec_at(bytes: &[u8], base: usize, p: usize) -> Option<&[u8]> {
     let off = p.checked_sub(base)?;
     bytes.get(off..off.checked_add(SPEC_SIZE)?)
