@@ -730,6 +730,13 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
     {
         return Outcome::fail(f);
     }
+    // A portable copy's VibeLink-data that is a link is refused for every command that uses the
+    // runs folder: the run machinery would go through it.
+    if matches!(l, Line::Detached { .. } | Line::Status(_) | Line::Stop(_) | Line::Runs(_))
+        && let Some(dir) = svc.portable.as_deref().filter(|d| crate::portable::data_root_is_link(d))
+    {
+        return Outcome::fail(link_refusal(dir));
+    }
     let r = match l {
         // core answers help and version itself.
         Line::Core => return Outcome { result: None, error: None },
@@ -797,6 +804,12 @@ fn own_data_here(svc: &Services) -> Result<(), Failure> {
         return Ok(());
     }
     Err(Failure::refused("VibeLink's own data folder is not on this PC (a profile kept on a server), so it was not opened.", PROFILE_OFF_PC).with_path(&svc.paths.local_data))
+}
+
+/// The refusal of a command that needs a portable copy's folders when its `VibeLink-data` (beside
+/// the exe in `dir`) is a link; nothing there is opened.
+fn link_refusal(dir: &Path) -> Failure {
+    Failure::refused("VibeLink-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&dir.join(crate::portable::DATA))
 }
 
 /// The path rule on a value as given (text only: nothing is opened). The one way to a `Checked`
@@ -2122,13 +2135,32 @@ fn start_watch(a: &WatchArgs, copy: Vec<OsString>, call: &Call, svc: &Services) 
     };
     let args = |_: &str, _: &Path| copy.clone();
     let place = out.map(|o| (o.path.as_path(), call.overwrite));
+    // The adapter must be there: asked here as the copy asks it (`begin`), so an adapter that is
+    // not there is refused before anything is made or started.
+    begin(a, svc, None)?;
+    // The folders this start may make, outermost first, and which of them are there already: a
+    // refused start takes away again the ones it made (while empty), so it leaves nothing.
+    let mut made: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = &svc.portable {
+        made.push(dir.join(crate::portable::DATA));
+    }
+    made.extend([svc.paths.local_data.clone(), svc.runs()]);
+    made.retain(|d| std::fs::symlink_metadata(d).is_err());
     // A fresh portable copy has no `VibeLink-data` yet, and the run machinery makes only the
     // folders from the local data folder down: the one above is made here (a stick that cannot be
-    // written fails in the machinery, with its own answer).
+    // written fails in the machinery, with its own answer). A link at that name is refused: the
+    // machinery would go through it.
     if let Some(dir) = &svc.portable {
         let _ = crate::portable::make_data_root(dir);
+        if crate::portable::data_root_is_link(dir) {
+            return Err(link_refusal(dir));
+        }
     }
-    let s = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(svc), first: &first, args: &args })?;
+    let s = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(svc), first: &first, args: &args }).inspect_err(|_| {
+        for d in made.iter().rev() {
+            let _ = std::fs::remove_dir(d);
+        }
+    })?;
     let file = shown_out.unwrap_or_else(|| s.file.clone());
     let (file_text, lossy) = core::lossy_os(file.as_os_str());
     let mut run = obj! { "id" => s.id.as_str(), "file" => file_text, "pid" => s.pid, "pid_started" => s.pid_started, "from" => from.as_str(), "to" => to.as_str() };
