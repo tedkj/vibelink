@@ -153,8 +153,7 @@ unchanged.
 Get the installer from [Releases](https://github.com/tedkj/vibelink/releases) or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
 The installer, VibeLink.exe, VibeLink-cli.exe and the uninstaller are code signed by "Open
-Source Developer Ted Kenneth Johansen" (right-click, Properties, Digital Signatures). The certificate is new, so
-Windows SmartScreen may still warn until it has built up reputation. Compare the installer's
+Source Developer Ted Kenneth Johansen" (right-click, Properties, Digital Signatures). Compare the installer's
 SHA-256 with the one on the release page:
 
 ```powershell
