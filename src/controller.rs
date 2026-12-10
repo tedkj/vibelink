@@ -66,6 +66,8 @@ pub struct Services {
     pub fetch: Fetcher<str, Fetched>,
     /// What the check holds the list to: the app, its version, the list's key, the code signer.
     pub release: Release,
+    /// Installed, or a portable copy (and whether its folder can be written).
+    pub place: crate::portable::Mode,
 }
 
 /// A blocking call the check's worker makes.
@@ -74,7 +76,7 @@ pub type Fetcher<A, R> = Arc<dyn Fn(&A) -> R + Send + Sync>;
 impl Services {
     /// The real services. `fetch` is the release-list fetcher: `main` hands in the exe's
     /// `relnet::fetch_release_list`, and is the only place that names it.
-    pub fn system(fetch: Fetcher<str, Fetched>) -> Services {
+    pub fn system(place: crate::portable::Mode, fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
         // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
@@ -121,12 +123,16 @@ impl Services {
             inspect: Arc::new(move |installed: &bool| crate::trust::inspect_from(started, &crate::trust::own_exe(), *installed)),
             fetch,
             release: Release::this(),
+            place,
         }
     }
 }
 
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
+
+/// What a portable copy still leaves on the PC: the chip's tip says it.
+const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists), and keeps a location permission you give it under this exe's path.";
 
 /// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
@@ -340,12 +346,23 @@ impl App {
         ui.set_detail_pairs(ModelRc::from(app.pairs.clone()));
         ui.set_check_rows(ModelRc::from(app.check_rows.clone()));
         app.show_rows(&Rows::idle());
-        // About's version line (VibeLink has no portable mode: always the installed copy).
+        // About's version line, the Portable chip and its tip.
         let bits = if cfg!(target_pointer_width = "64") { "64-bit" } else { "32-bit" };
-        ui.set_about_line(s(format!("version {} · {bits} · installed for you", crate::VERSION)));
+        let how = if app.svc.place.portable() { "portable" } else { "installed for you" };
+        ui.set_about_line(s(format!("version {} · {bits} · {how}", crate::VERSION)));
+        ui.set_portable(app.svc.place.portable());
+        let data = app.svc.place.dir().map(|d| crate::text::clean_max(&d.join(crate::portable::DATA).to_string_lossy(), 2048)).unwrap_or_default();
+        ui.set_portable_tip(s(match &app.svc.place {
+            crate::portable::Mode::Portable { .. } => format!("Settings are kept in {data}. {PORTABLE_TRACE}"),
+            crate::portable::Mode::ReadOnly { .. } => format!("{data} cannot be written: settings are kept until VibeLink closes. {PORTABLE_TRACE}"),
+            crate::portable::Mode::Installed => String::new(),
+        }));
         app.wire(ui);
         if app.store.broken() {
             app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
+        }
+        if app.svc.place.read_only() {
+            app.toast("Portable, read-only: settings will not be kept.", ToastKind::Info, None);
         }
         #[cfg(windows)]
         if app.svc.watch {
@@ -464,8 +481,9 @@ impl App {
         self.st.borrow_mut().check_rx = Some(rx);
         ui.set_checking(true);
         let (inspect, fetch, release) = (self.svc.inspect.clone(), self.svc.fetch.clone(), self.svc.release.clone());
-        // No portable mode: always the installed copy, so the uninstaller is checked too.
-        let installed = true;
+        // An installed copy has its uninstaller and command line checked too; a portable one, its
+        // exe alone.
+        let installed = !self.svc.place.portable();
         std::thread::spawn(move || {
             let local = inspect(&installed);
             // The exe updated or replaced under this one while it ran: nothing to compare.
@@ -836,13 +854,14 @@ impl App {
             Some(t) => format!("checked {}", (self.svc.local)(t).get(11..).unwrap_or("")),
             None => "checking".into(),
         };
-        ui.set_status_left(s(if st.run.listed && st.adapters.is_empty() {
+        let status = if st.run.listed && st.adapters.is_empty() {
             "No adapter to check".to_string()
         } else if name.is_empty() {
             format!("{when} · {done} of {total} layers answered")
         } else {
             format!("{name} · {when} · {done} of {total} layers answered")
-        }));
+        };
+        ui.set_status_left(s(if self.svc.place.portable() { format!("Portable · {status}") } else { status }));
         ui.set_rows_empty(s(if st.run.listed && st.adapters.is_empty() {
             if st.run.list_error.is_some() { "The adapters could not be read." } else { "No Ethernet or Wi-Fi card. Plug in a USB adapter or turn one on in Windows' settings." }
         } else {

@@ -372,6 +372,10 @@ pub struct Services {
     /// The app's folders (`folders`): run files go to `local_data\runs`; nothing is written into
     /// either but the run machinery's own files.
     pub paths: crate::host::Paths,
+    /// A portable copy's exe folder: its `VibeLink-data` is made right before the first write.
+    pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
     pub spawn: Spawn,
     /// Whether the process of this id, started then (ms since 1970, when known), still runs.
     pub alive: Box<dyn Fn(u32, Option<i64>) -> bool + Send + Sync>,
@@ -398,7 +402,7 @@ pub struct Services {
 
 impl Services {
     /// The real services: the window's network reads and probes, the clocks, these folders.
-    pub fn system(paths: crate::host::Paths) -> Services {
+    pub fn system(home: Home) -> Services {
         let elevated = guard::elevation();
         Services {
             net: Arc::new(SystemNetwork),
@@ -411,7 +415,9 @@ impl Services {
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
             offset: core::local_offset_min,
             local: crate::host::local_text,
-            paths,
+            paths: home.paths,
+            portable: home.portable,
+            also: home.also,
             spawn: Box::new(cli_runs::spawn_detached),
             alive: Box::new(cli_runs::process_alive),
             probe: Box::new(guard::probe),
@@ -449,19 +455,40 @@ impl Services {
     }
 }
 
-/// The app's own folders, as the window has them but fetched without Windows checking that they
-/// are there (`host::paths_unverified`: a profile redirected to a share is never contacted;
-/// `cli_guard::on_this_pc` judges the text), or a dev home's in a dev-hooks build with VIBELINK_DEV_HOME
-/// set, as the window's `main` takes it.
-pub fn folders() -> crate::host::Paths {
+/// Where the window keeps its files, and the other place it could keep them.
+#[derive(Clone, Debug)]
+pub struct Home {
+    /// The app's folders (`host::paths_unverified`, a portable copy's beside its exe, or a dev
+    /// home's).
+    pub paths: crate::host::Paths,
+    /// A portable copy's exe folder.
+    pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
+}
+
+/// The app's own folders, as the window takes them: the profile's (fetched without Windows
+/// checking that they are there, `host::paths_unverified`: a profile redirected to a share is never
+/// contacted; `cli_guard::on_this_pc` judges the text), or a portable copy's beside the exe (a
+/// `portable` file there, or a removable disk: `portable::portable_dir`, which writes nothing, so
+/// no probe file), or a dev home's in a dev-hooks build with VIBELINK_DEV_HOME set, as the window's
+/// `main` takes it.
+pub fn folders() -> Home {
+    let exe = crate::portable::final_path(&std::env::current_exe().unwrap_or_default());
+    let installed = crate::host::paths_unverified();
+    let portable = crate::portable::portable_dir(&exe);
+    let beside = exe.parent().map(crate::portable::paths);
     #[allow(unused_mut)]
-    let mut p = crate::host::paths_unverified();
+    let mut home = match portable {
+        Some(d) => Home { paths: crate::portable::paths(&d), portable: Some(d), also: vec![installed.config, installed.local_data] },
+        None => Home { paths: installed, portable: None, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default() },
+    };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
-    if let Some(home) = std::env::var_os("VIBELINK_DEV_HOME").map(PathBuf::from) {
-        p = crate::host::Paths { config: home.join("config"), local_data: home.join("local") };
+    if let Some(h) = std::env::var_os("VIBELINK_DEV_HOME").map(PathBuf::from) {
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None, also: Vec::new() };
     }
-    p
+    home
 }
 
 /// What the shared run machinery needs from VibeLink: its error type, its path rule and reader,
@@ -755,9 +782,12 @@ fn world(svc: &Services, protected: Protected, cwd: PathBuf) -> core::World<'_> 
 // Judged by the shared helpers (`cli_guard::on_this_pc`, `protected_on_pc`, `inside_by_share`;
 // `cli_core::off_pc_refusal`, `PROFILE_OFF_PC`): a folder that is not on this PC is never opened.
 
-/// VibeLink's own folders: settings, local data.
-fn own(svc: &Services) -> [PathBuf; 2] {
-    [svc.paths.config.clone(), svc.paths.local_data.clone()]
+/// VibeLink's own folders: settings, local data, and the other place they could be (installed or
+/// portable), so an output goes into neither.
+fn own(svc: &Services) -> Vec<PathBuf> {
+    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
+    own.extend(svc.also.iter().cloned());
+    own
 }
 
 /// The refusal of a command that needs VibeLink's own data folder (its runs folder) when it is not
@@ -2092,6 +2122,12 @@ fn start_watch(a: &WatchArgs, copy: Vec<OsString>, call: &Call, svc: &Services) 
     };
     let args = |_: &str, _: &Path| copy.clone();
     let place = out.map(|o| (o.path.as_path(), call.overwrite));
+    // A fresh portable copy has no `VibeLink-data` yet, and the run machinery makes only the
+    // folders from the local data folder down: the one above is made here (a stick that cannot be
+    // written fails in the machinery, with its own answer).
+    if let Some(dir) = &svc.portable {
+        let _ = crate::portable::make_data_root(dir);
+    }
     let s = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(svc), first: &first, args: &args })?;
     let file = shown_out.unwrap_or_else(|| s.file.clone());
     let (file_text, lossy) = core::lossy_os(file.as_os_str());

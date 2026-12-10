@@ -45,19 +45,30 @@ fn main() -> Result<(), slint::PlatformError> {
         vibelink::launch::Start::Dropped(note) => Some(note),
         vibelink::launch::Start::Refused => std::process::exit(2),
     };
+    // Portable (a `portable` file beside the exe, or a removable disk) is decided before any
+    // prefs are read, from the exe's final path.
+    let exe = vibelink::portable::final_path(&std::env::current_exe().unwrap_or_default());
     #[allow(unused_mut)]
-    let mut paths = vibelink::host::paths();
+    let mut mode = vibelink::portable::detect(&exe);
+    #[allow(unused_mut)]
+    let mut paths = match mode.dir() {
+        None => vibelink::host::paths(),
+        Some(dir) => vibelink::portable::paths(dir),
+    };
     // Live checks and measurements only: the app's folders in a place of the developer's choosing,
-    // so nothing touches the real profile. Never in a shipped build.
+    // so nothing touches the real profile. It wins over portable. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     if let Some(home) = std::env::var_os("VIBELINK_DEV_HOME").map(std::path::PathBuf::from) {
         paths = vibelink::host::Paths { config: home.join("config"), local_data: home.join("local") };
+        mode = vibelink::portable::Mode::Installed;
     }
     // The probe hands back the value it was asked about, and `main` goes on with that one only: the
     // old binding is gone (`dev_probe`).
     #[cfg(feature = "dev-hooks")]
     let paths = dev_probe(paths);
-    let prefs = vibelink::prefs::Store::new(paths.config.join("prefs.json"));
+    // A portable copy whose folder cannot be written reads the saved settings and writes nothing.
+    let file = paths.config.join("prefs.json");
+    let prefs = if mode.read_only() { vibelink::prefs::Store::memory_only(file) } else { vibelink::prefs::Store::new(file) };
     let ui = vibelink::window(prefs.clone())?;
     // The one place that names the real release-list fetcher (tests/pe.rs checks it): every test
     // hands the controller a fake, so no test goes online. This exe's unit-test build has no
@@ -66,7 +77,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let fetch = std::sync::Arc::new(relnet::fetch_release_list);
     #[cfg(test)]
     let fetch = std::sync::Arc::new(|_: &str| vibelink::check::Fetched::Failed("a test build has no fetcher".into()));
-    let app = vibelink::controller::App::attach(&ui, prefs, vibelink::controller::Services::system(fetch));
+    let app = vibelink::controller::App::attach(&ui, prefs, vibelink::controller::Services::system(mode, fetch));
     if let Some(note) = dropped {
         app.toast(&note, vibelink::ToastKind::Info, None);
     }

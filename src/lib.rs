@@ -26,6 +26,7 @@ pub mod lldp;
 pub mod net;
 pub mod oui;
 pub mod pktmon;
+pub mod portable;
 pub mod prefs;
 pub mod report;
 pub mod sntp;
