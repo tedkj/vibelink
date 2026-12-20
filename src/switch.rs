@@ -96,7 +96,8 @@ pub struct Summary {
     pub flags: Vec<String>,
     /// The LLDP neighbour said goodbye (TTL 0).
     pub shutdown: bool,
-    /// More than one device spoke the same protocol: that protocol names no switch.
+    /// More than one device spoke the same protocol (that protocol names no switch), or LLDP and
+    /// CDP came from two devices (neither names it).
     pub crowd: bool,
 }
 
@@ -149,16 +150,17 @@ fn lldp_port(l: &Lldp) -> Option<String> {
 pub fn summarize(heard: &[Heard], nic: &Nic) -> Summary {
     let l = only_lldp(heard);
     let c = only_cdp(heard);
-    // A switch sends LLDP and CDP from the same port MAC. CDP from another sender is another
-    // device (a phone, an access point, a router, or anyone in the VLAN): its word is not the
-    // switch's, so the switch is told from LLDP alone, and the row says why it is not Ok.
-    let other_cdp = match (l, c) {
-        (Some((a, _)), Some((b, _))) if a != b => Some(b),
+    // A switch sends LLDP and CDP from the same port MAC. LLDP and CDP from two senders are two
+    // devices, and either may be the switch: an LLDP switch with a CDP phone, or a CDP-only Cisco
+    // port with an LLDP printer on a desk switch. Nothing in the frames tells which, so it is the
+    // crowd case: neither is taken as the switch, and the row says why.
+    let two = match (l, c) {
+        (Some((a, _)), Some((b, _))) if a != b => Some((a, b)),
         _ => None,
     };
-    let l = l.map(|(_, l)| l);
-    let c = c.filter(|_| other_cdp.is_none()).map(|(_, c)| c);
-    let crowd = crowd_flag(heard);
+    let l = l.filter(|_| two.is_none()).map(|(_, l)| l);
+    let c = c.filter(|_| two.is_none()).map(|(_, c)| c);
+    let crowd = crowd_flag(heard).or_else(|| two.map(|(a, b)| format!("LLDP came from {} and CDP from {}, two devices; VibeLink can't tell which is the switch, so each is listed below.", mac_text(&a), mac_text(&b))));
     let mut s = Summary {
         name: l.and_then(|l| l.sys_name.clone()).filter(|n| !n.is_empty()).or_else(|| c.and_then(|c| c.device_id.clone())).or_else(|| l.and_then(|l| l.chassis.as_ref().map(|i| i.text.clone()))),
         port: l.and_then(lldp_port).or_else(|| c.and_then(|c| c.port_id.clone())),
@@ -193,10 +195,6 @@ pub fn summarize(heard: &[Heard], nic: &Nic) -> Summary {
         if !voice {
             s.flags.push(format!("This NIC tags its frames with VLAN {v}; the port's own VLAN is {native}. That only works on a trunk port that carries VLAN {v}."));
         }
-    }
-    // Last, so a real problem the switch's LLDP shows is what the verdict says.
-    if let Some(m) = other_cdp {
-        s.flags.push(format!("CDP came from another device ({}) than LLDP, so only LLDP's word is taken for the switch. The CDP sender may be a phone, an access point or a router in this VLAN.", mac_text(&m)));
     }
     s
 }
