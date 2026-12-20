@@ -43,7 +43,9 @@ stay on your PC. It doesn't run as admin: Listen is the one exception, below.
   so and offers the settings page, and the other rows carry on.
 - **Keeps:** settings in `%APPDATA%\com.tedkj.vibelink`. Run from a USB stick (or with a file
   named `portable` next to the exe) it keeps them in `VibeLink-data` beside the exe instead, and
-  writes nothing to the PC's profile or registry. Windows itself still records that a program ran
+  writes nothing to the PC's profile or registry. A copy on the drive that holds Windows or your
+  AppData folder is never taken for a stick: only a file named portable makes it portable.
+  Windows itself still records that a program ran
   (Prefetch, recent-programs lists), and keeps the location permission you give it under the
   exe's path, so on each PC (and for each drive letter) it may ask again. On a stick that can't be
   written, the saved settings are read and changes last until VibeLink closes.
