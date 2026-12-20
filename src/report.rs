@@ -1,7 +1,8 @@
 //! Copy report and Save report: the whole page as aligned plain text. The adapter, the
 //! verdict, every layer with its state, finding, notes and every field, the LLDP/CDP fields,
 //! the frames as they came (hex, so a capture can be checked by hand), the time it was
-//! checked, and "VibeLink 0.1.0" at the foot. Everything from outside was cleaned when read.
+//! checked, and "VibeLink <version>" (this build's) at the foot. Everything from outside was
+//! cleaned when read.
 
 use crate::layers::{Layer, State};
 use crate::switch::Heard;
