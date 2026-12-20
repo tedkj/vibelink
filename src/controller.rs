@@ -249,8 +249,11 @@ struct State {
     /// The adapter shown (its GUID).
     selected: Option<String>,
     /// The adapter the user picked (remembered in the prefs, or picked now): shown again as
-    /// soon as it is back, after runs that went to another one while it was gone.
+    /// soon as it is back, after runs that went to another one while it was gone (not while a
+    /// Listen runs on the one shown).
     picked: Option<String>,
+    /// The adapters were listed once this session (a saved pick absent then is let go).
+    listed_once: bool,
     run: Run,
     /// The row the user picked (None: the first that needs attention).
     row: Option<LayerId>,
@@ -615,11 +618,13 @@ impl App {
 
     /// A new run of every layer on the shown adapter (or the default one).
     pub fn refresh(&self) {
-        let (seq, remembered) = {
+        let (seq, picked, shown) = {
             let mut st = self.st.borrow_mut();
             st.run = Run { seq: st.run.seq + 1, ..Run::default() };
-            // The user's pick first; with none, the one shown stays while it is there.
-            (st.run.seq, st.picked.clone().or_else(|| st.selected.clone()))
+            // A running Listen keeps its adapter shown while it is there: only its adapter leaving,
+            // or another one picked, ends it.
+            let listening = matches!(st.cap, Some(Cap::Asking) | Some(Cap::Listening { .. }));
+            (st.run.seq, if listening { None } else { st.picked.clone() }, st.selected.clone())
         };
         let net = self.svc.net.clone();
         self.rebuild();
@@ -627,6 +632,9 @@ impl App {
             let adapters = net.adapters().map(adapter::offerable);
             let (chosen, basics) = match &adapters {
                 Ok(list) => {
+                    // The user's pick while it is listed; else the one shown stays while it is
+                    // there, and only when it is gone does the default route choose.
+                    let remembered = picked.filter(|g| list.iter().any(|a| a.guid.eq_ignore_ascii_case(g))).or(shown);
                     let i = adapter::default_adapter(list, remembered.as_deref(), net.best_interface());
                     (i, i.map(|i| Box::new(net.basics(&list[i], list))))
                 }
@@ -667,6 +675,15 @@ impl App {
                 Ok(list) => {
                     st.adapters = list;
                     st.run.list_error = None;
+                    // A saved pick that is not plugged in at the session's first listing is not
+                    // this session's: when it comes back the window stays on the one it shows
+                    // (the prefs keep it for the next start).
+                    if !st.listed_once {
+                        st.listed_once = true;
+                        if st.picked.as_ref().is_some_and(|g| !st.adapters.iter().any(|a| a.guid.eq_ignore_ascii_case(g))) {
+                            st.picked = None;
+                        }
+                    }
                 }
                 Err(e) => {
                     st.run.list_error = Some(e);
