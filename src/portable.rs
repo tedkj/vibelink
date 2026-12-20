@@ -26,9 +26,9 @@ pub enum Mode {
     Installed,
     /// Portable, settings beside the exe.
     Portable { dir: PathBuf },
-    /// Portable, but the exe's folder cannot be written: what is saved is read, changes stay in
-    /// memory.
-    ReadOnly { dir: PathBuf },
+    /// Portable, but the exe's folder cannot be written, or `link` (the data folder, or its
+    /// `config` or `local`) is a link: what is saved is read, changes stay in memory.
+    ReadOnly { dir: PathBuf, link: Option<PathBuf> },
 }
 
 impl Mode {
@@ -40,7 +40,7 @@ impl Mode {
     pub fn dir(&self) -> Option<&Path> {
         match self {
             Mode::Installed => None,
-            Mode::Portable { dir } | Mode::ReadOnly { dir } => Some(dir),
+            Mode::Portable { dir } | Mode::ReadOnly { dir, .. } => Some(dir),
         }
     }
 
@@ -227,7 +227,11 @@ pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
 /// folder that cannot be written: nothing is written through it.
 pub fn detect(exe: &Path) -> Mode {
     let Some(dir) = portable_dir(exe) else { return Mode::Installed };
-    if !data_root_is_link(&dir) && writable(&dir) { Mode::Portable { dir } } else { Mode::ReadOnly { dir } }
+    match data_link(&dir) {
+        Some(link) => Mode::ReadOnly { dir, link: Some(link) },
+        None if writable(&dir) => Mode::Portable { dir },
+        None => Mode::ReadOnly { dir, link: None },
+    }
 }
 
 /// Whether `<dir>\VibeLink-data`, or `config` or `local` right under it, is a link (a junction or

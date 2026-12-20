@@ -361,7 +361,11 @@ impl App {
         let data = app.svc.place.dir().map(|d| crate::text::clean_max(&d.join(crate::portable::DATA).to_string_lossy(), 2048)).unwrap_or_default();
         ui.set_portable_tip(s(match &app.svc.place {
             crate::portable::Mode::Portable { .. } => format!("Settings are kept in {data}. {PORTABLE_TRACE}"),
-            crate::portable::Mode::ReadOnly { .. } => format!("{data} cannot be written: settings are kept until VibeLink closes. {PORTABLE_TRACE}"),
+            // A link is not used for writing, though the folder may well be writable: said so.
+            crate::portable::Mode::ReadOnly { link: Some(link), .. } => {
+                format!("{} is a link, so VibeLink writes nothing there: changes are kept until VibeLink closes. {PORTABLE_TRACE}", crate::text::clean_max(&link.to_string_lossy(), 2048))
+            }
+            crate::portable::Mode::ReadOnly { link: None, .. } => format!("{data} cannot be written: settings are kept until VibeLink closes. {PORTABLE_TRACE}"),
             crate::portable::Mode::Installed => String::new(),
         }));
         app.wire(ui);
