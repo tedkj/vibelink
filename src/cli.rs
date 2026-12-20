@@ -1833,16 +1833,27 @@ impl Watch<'_> {
     /// sure about it. True when it should make a check.
     fn notice(&mut self, c: Change, at: i64) -> bool {
         let (Change::Interface { index } | Change::Address { index }) = c;
-        if index != self.adapter.index {
-            return false;
+        let iface = matches!(c, Change::Interface { .. });
+        if !iface && index == self.adapter.index {
+            return true;
         }
-        if matches!(c, Change::Interface { .. })
-            && let Ok(list) = self.svc.net.adapters()
-        {
-            match list.iter().find(|a| a.guid == self.adapter.guid) {
-                Some(a) => self.link_seen(a.up, at),
-                None => self.link_seen(false, at),
+        // Windows can give the adapter a new index (disabled and enabled again, a USB or dock NIC
+        // plugged in again), so whose notice it is goes by the index the list has for its GUID now.
+        let Ok(list) = self.svc.net.adapters() else {
+            return index == self.adapter.index;
+        };
+        match list.iter().find(|a| a.guid == self.adapter.guid) {
+            Some(a) => {
+                self.adapter.index = a.index;
+                if index != a.index {
+                    return false;
+                }
+                if iface {
+                    self.link_seen(a.up, at);
+                }
             }
+            None if index == self.adapter.index => self.link_seen(false, at),
+            None => return false,
         }
         true
     }
