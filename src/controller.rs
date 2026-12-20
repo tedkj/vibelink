@@ -248,6 +248,9 @@ struct State {
     adapters: Vec<Adapter>,
     /// The adapter shown (its GUID).
     selected: Option<String>,
+    /// The adapter the user picked (remembered in the prefs, or picked now): shown again as
+    /// soon as it is back, after runs that went to another one while it was gone.
+    picked: Option<String>,
     run: Run,
     /// The row the user picked (None: the first that needs attention).
     row: Option<LayerId>,
@@ -320,11 +323,12 @@ impl App {
         let prefs_pending = Arc::new(AtomicUsize::new(0));
         let prefs_tx = prefs_writer(store.clone(), prefs_pending.clone());
         let selected = prefs.adapter.clone();
+        let picked = selected.clone();
         let app = Rc::new(App {
             ui: ui.as_weak(),
             svc,
             store,
-            st: RefCell::new(State { prefs, selected, ..State::default() }),
+            st: RefCell::new(State { prefs, selected, picked, ..State::default() }),
             prefs_tx,
             prefs_pending,
             toasts: Rc::new(VecModel::default()),
@@ -614,7 +618,8 @@ impl App {
         let (seq, remembered) = {
             let mut st = self.st.borrow_mut();
             st.run = Run { seq: st.run.seq + 1, ..Run::default() };
-            (st.run.seq, st.selected.clone())
+            // The user's pick first; with none, the one shown stays while it is there.
+            (st.run.seq, st.picked.clone().or_else(|| st.selected.clone()))
         };
         let net = self.svc.net.clone();
         self.rebuild();
@@ -655,6 +660,9 @@ impl App {
         let probe = {
             let mut st = self.st.borrow_mut();
             st.run.listed = true;
+            // A listing error says nothing about which adapters are there: the one shown, and a
+            // Listen on it, stay.
+            let listed = adapters.is_ok();
             match adapters {
                 Ok(list) => {
                     st.adapters = list;
@@ -666,7 +674,7 @@ impl App {
                 }
             }
             let guid = chosen.and_then(|i| st.adapters.get(i)).map(|a| a.guid.clone());
-            if guid != st.selected {
+            if listed && guid != st.selected {
                 // Another adapter than before (the remembered one is gone): its own rows.
                 if st.selected.is_some() && guid.is_some() {
                     st.row = None;
@@ -674,7 +682,7 @@ impl App {
                 st.selected = guid;
             }
             // A Listen for another adapter ends.
-            if st.cap_guid.is_some() && st.cap_guid != st.selected {
+            if listed && st.cap_guid.is_some() && st.cap_guid != st.selected {
                 if let Some(stop) = &st.cap_stop {
                     stop.store(true, Ordering::SeqCst);
                 }
@@ -895,16 +903,26 @@ impl App {
                 _ => return,
             }
         };
-        if self.st.borrow().selected.as_deref() == Some(guid.as_str()) {
+        let (shown, picked) = {
+            let st = self.st.borrow();
+            (st.selected.as_deref() == Some(guid.as_str()), st.picked.as_deref() == Some(guid.as_str()))
+        };
+        if shown && picked {
             return;
         }
         {
             let mut st = self.st.borrow_mut();
-            st.selected = Some(guid.clone());
-            st.row = None;
+            // Picking the adapter shown in place of a pick that is gone makes it the pick.
+            st.picked = Some(guid.clone());
+            if !shown {
+                st.selected = Some(guid.clone());
+                st.row = None;
+            }
         }
         self.save_prefs(move |p| p.adapter = Some(guid.clone()));
-        self.refresh();
+        if !shown {
+            self.refresh();
+        }
     }
 
     fn row_clicked(&self, i: i32) {
