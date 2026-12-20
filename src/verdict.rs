@@ -36,7 +36,9 @@ pub fn verdict(layers: &[Layer], ipv6_works: bool) -> Verdict {
     let first_chain_fail = layers.iter().find(|l| l.state == State::Fail && CHAIN.contains(&l.id)).map(|l| l.id);
     let independent = |l: &&Layer| !CHAIN.contains(&l.id) || Some(l.id) == first_chain_fail;
     let also = |l: &Layer| format!("Also: {}", l.say.clone().unwrap_or_else(|| format!("{} is broken.", l.id.name())));
-    let mut notes: Vec<String> = layers.iter().filter(|l| l.state == State::Fail && Some(l.id) != fail.map(|f| f.id)).filter(independent).map(also).collect();
+    // A layer that says the lead's own sentence ("Wi-Fi is off." on Link and on Wi-Fi) adds nothing.
+    let lead_say = fail.and_then(|f| f.say.as_ref());
+    let mut notes: Vec<String> = layers.iter().filter(|l| l.state == State::Fail && Some(l.id) != fail.map(|f| f.id) && (l.say.is_none() || l.say.as_ref() != lead_say)).filter(independent).map(also).collect();
     for l in layers {
         match l.state {
             State::Warn => notes.extend(l.say.clone()),
