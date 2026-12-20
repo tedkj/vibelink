@@ -730,12 +730,12 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
     {
         return Outcome::fail(f);
     }
-    // A portable copy's VibeLink-data that is a link is refused for every command that uses the
-    // runs folder: the run machinery would go through it.
+    // A portable copy's VibeLink-data that is a link, or that has a link as its config or local, is
+    // refused for every command that uses the runs folder: the run machinery would go through it.
     if matches!(l, Line::Detached { .. } | Line::Status(_) | Line::Stop(_) | Line::Runs(_))
-        && let Some(dir) = svc.portable.as_deref().filter(|d| crate::portable::data_root_is_link(d))
+        && let Some(link) = svc.portable.as_deref().and_then(crate::portable::data_link)
     {
-        return Outcome::fail(link_refusal(dir));
+        return Outcome::fail(link_refusal(&link));
     }
     let r = match l {
         // core answers help and version itself.
@@ -806,10 +806,13 @@ fn own_data_here(svc: &Services) -> Result<(), Failure> {
     Err(Failure::refused("VibeLink's own data folder is not on this PC (a profile kept on a server), so it was not opened.", PROFILE_OFF_PC).with_path(&svc.paths.local_data))
 }
 
-/// The refusal of a command that needs a portable copy's folders when its `VibeLink-data` (beside
-/// the exe in `dir`) is a link; nothing there is opened.
-fn link_refusal(dir: &Path) -> Failure {
-    Failure::refused("VibeLink-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&dir.join(crate::portable::DATA))
+/// The refusal of a command that needs a portable copy's folders when its `VibeLink-data`, or
+/// `config` or `local` in it, is a link (`link`, as `portable::data_link` names it); the folder
+/// that is the link is named, and nothing there is opened.
+fn link_refusal(link: &Path) -> Failure {
+    let name = link.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let what = if name == crate::portable::DATA { "VibeLink-data beside the exe".to_string() } else { format!("The {name} folder in VibeLink-data beside the exe") };
+    Failure::refused(format!("{what} leads elsewhere through a link, which the command line never follows, so nothing was done."), "link").with_path(link)
 }
 
 /// The path rule on a value as given (text only: nothing is opened). The one way to a `Checked`
@@ -2160,11 +2163,11 @@ fn start_watch(a: &WatchArgs, copy: Vec<OsString>, call: &Call, svc: &Services) 
     // A fresh portable copy has no `VibeLink-data` yet, and the run machinery makes only the
     // folders from the local data folder down: the one above is made here (a stick that cannot be
     // written fails in the machinery, with its own answer). A link at that name is refused: the
-    // machinery would go through it.
+    // machinery would go through it, and so is one at its config or local.
     if let Some(dir) = &svc.portable {
         let _ = crate::portable::make_data_root(dir);
-        if crate::portable::data_root_is_link(dir) {
-            return Err(link_refusal(dir));
+        if let Some(link) = crate::portable::data_link(dir) {
+            return Err(link_refusal(&link));
         }
     }
     let s = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(svc), first: &first, args: &args }).inspect_err(|_| {
