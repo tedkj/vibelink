@@ -250,7 +250,7 @@ struct State {
     selected: Option<String>,
     /// The adapter the user picked (remembered in the prefs, or picked now): shown again as
     /// soon as it is back, after runs that went to another one while it was gone (not while a
-    /// Listen runs on the one shown).
+    /// Listen runs on the one shown, or its result stands there).
     picked: Option<String>,
     /// The adapters were listed once this session (a saved pick absent then is let go).
     listed_once: bool,
@@ -623,13 +623,13 @@ impl App {
 
     /// A new run of every layer on the shown adapter (or the default one).
     pub fn refresh(&self) {
-        let (seq, picked, shown) = {
+        let (seq, keep, picked, shown) = {
             let mut st = self.st.borrow_mut();
             st.run = Run { seq: st.run.seq + 1, ..Run::default() };
-            // A running Listen keeps its adapter shown while it is there: only its adapter leaving,
-            // or another one picked, ends it.
-            let listening = matches!(st.cap, Some(Cap::Asking) | Some(Cap::Listening { .. }));
-            (st.run.seq, if listening { None } else { st.picked.clone() }, st.selected.clone())
+            // A running Listen, and what one heard, keep their adapter shown while it is there: only
+            // its adapter leaving, or another one picked, ends them.
+            let keep = matches!(st.cap, Some(Cap::Asking) | Some(Cap::Listening { .. })) || !st.heard.is_empty();
+            (st.run.seq, keep, st.picked.clone(), st.selected.clone())
         };
         let net = self.svc.net.clone();
         self.rebuild();
@@ -639,7 +639,9 @@ impl App {
                 Ok(list) => {
                     // The user's pick while it is listed; else the one shown stays while it is
                     // there, and only when it is gone does the default route choose.
-                    let remembered = picked.filter(|g| list.iter().any(|a| a.guid.eq_ignore_ascii_case(g))).or(shown);
+                    let there = |g: &String| list.iter().any(|a| a.guid.eq_ignore_ascii_case(g));
+                    let keep = keep && shown.as_ref().is_some_and(there);
+                    let remembered = picked.filter(|g| !keep && there(g)).or(shown);
                     let i = adapter::default_adapter(list, remembered.as_deref(), net.best_interface());
                     (i, i.map(|i| Box::new(net.basics(&list[i], list))))
                 }
