@@ -271,6 +271,8 @@ struct State {
     /// Seconds since the helper connected, and when it did (the report says it).
     cap_secs: u32,
     cap_at: Option<i64>,
+    /// A run saw the cable out while the Listen ran: its result is not the next jack's.
+    cap_unplugged: bool,
     net_gen: u64,
     /// The install check: its number (an answer for another one does nothing), and while it
     /// runs, where its answer comes from.
@@ -706,8 +708,13 @@ impl App {
                 st.selected = guid;
             }
             // A Listen for another adapter ends. A finished one ends with its link: the cable may
-            // go into another jack next, and what was heard is this jack's.
-            let unplugged = matches!(st.cap, Some(Cap::Finished(_))) && basics.as_ref().is_some_and(|b| b.link.connected == Ok(Some(false)));
+            // go into another jack next, and what was heard is this jack's. Pulled while the Listen
+            // still ran, it ends at the first run after it that knows the link, up or down.
+            let link = basics.as_ref().and_then(|b| b.link.connected.clone().ok().flatten());
+            let unplugged = matches!(st.cap, Some(Cap::Finished(_))) && (link == Some(false) || (link == Some(true) && st.cap_unplugged));
+            if link == Some(false) && matches!(st.cap, Some(Cap::Asking) | Some(Cap::Listening { .. })) {
+                st.cap_unplugged = true;
+            }
             if listed && st.cap_guid.is_some() && (st.cap_guid != st.selected || unplugged) {
                 if let Some(stop) = &st.cap_stop {
                     stop.store(true, Ordering::SeqCst);
@@ -1100,6 +1107,7 @@ impl App {
             st.cap_guid = Some(b.adapter.guid.clone());
             st.cap_mac = b.adapter.mac;
             st.cap_secs = 0;
+            st.cap_unplugged = false;
             st.row = Some(LayerId::Switch);
             (st.cap_epoch, stop, b.adapter.index)
         };
@@ -1199,7 +1207,11 @@ impl App {
                 // to be the switch, so the Listen runs its 65 s (one CDP interval and then some)
                 // and every device that speaks in it is heard, unless the user presses Stop.
                 let (own, secs) = (st.cap_mac, st.cap_secs);
-                switch::take(&mut st.heard, &raw, own, secs);
+                let first = st.heard.is_empty();
+                // Nothing was heard before the cable moved: all of it is the new jack's.
+                if switch::take(&mut st.heard, &raw, own, secs).is_some() && first {
+                    st.cap_unplugged = false;
+                }
             }
             CapEvent::Done(reason) => {
                 let fin = match reason {
