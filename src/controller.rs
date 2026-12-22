@@ -271,13 +271,37 @@ struct State {
     /// Seconds since the helper connected, and when it did (the report says it).
     cap_secs: u32,
     cap_at: Option<i64>,
-    /// A run saw the cable out while the Listen ran: its result is not the next jack's.
+    /// A run saw the cable out while the Listen ran, and nothing was heard since: what is in
+    /// `heard` is not the next jack's.
     cap_unplugged: bool,
     net_gen: u64,
     /// The install check: its number (an answer for another one does nothing), and while it
     /// runs, where its answer comes from.
     check_seq: u64,
     check_rx: Option<Receiver<(u64, Rows)>>,
+}
+
+impl State {
+    /// The Listen and what it heard are gone: the row asks for a new one.
+    fn forget_listen(&mut self) {
+        if let Some(stop) = &self.cap_stop {
+            stop.store(true, Ordering::SeqCst);
+        }
+        self.cap_epoch += 1;
+        self.cap = None;
+        self.heard.clear();
+        self.cap_guid = None;
+    }
+
+    /// The Listen is over. What it heard before the cable was pulled goes if the cable is back in,
+    /// maybe in another jack; with the cable still out (or a run under way) the next run decides.
+    fn finish_listen(&mut self, fin: Fin) {
+        self.cap = Some(Cap::Finished(fin));
+        let up = self.run.basics.as_ref().is_some_and(|b| b.link.connected == Ok(Some(true)));
+        if self.cap_unplugged && up && !self.heard.is_empty() {
+            self.forget_listen();
+        }
+    }
 }
 
 thread_local! {
@@ -716,13 +740,7 @@ impl App {
                 st.cap_unplugged = true;
             }
             if listed && st.cap_guid.is_some() && (st.cap_guid != st.selected || unplugged) {
-                if let Some(stop) = &st.cap_stop {
-                    stop.store(true, Ordering::SeqCst);
-                }
-                st.cap_epoch += 1;
-                st.cap = None;
-                st.heard.clear();
-                st.cap_guid = None;
+                st.forget_listen();
             }
             st.run.basics = basics;
             st.run.basics.clone().filter(|b| b.link_up() && !b.gone())
@@ -1163,7 +1181,7 @@ impl App {
                     if let Some(a) = w.upgrade() {
                         let still = { a.st.borrow().cap_epoch == epoch && matches!(a.st.borrow().cap, Some(Cap::Listening { .. })) };
                         if still {
-                            a.st.borrow_mut().cap = Some(Cap::Finished(Fin::Stopped(secs)));
+                            a.st.borrow_mut().finish_listen(Fin::Stopped(secs));
                             a.countdown.stop();
                             a.rebuild();
                         }
@@ -1207,10 +1225,13 @@ impl App {
                 // to be the switch, so the Listen runs its 65 s (one CDP interval and then some)
                 // and every device that speaks in it is heard, unless the user presses Stop.
                 let (own, secs) = (st.cap_mac, st.cap_secs);
-                let first = st.heard.is_empty();
-                // Nothing was heard before the cable moved: all of it is the new jack's.
-                if switch::take(&mut st.heard, &raw, own, secs).is_some() && first {
+                // The first one after the cable was out: what was heard before it may be another jack's.
+                let mut fresh = Vec::new();
+                if st.cap_unplugged && switch::take(&mut fresh, &raw, own, secs).is_some() {
+                    st.heard = fresh;
                     st.cap_unplugged = false;
+                } else {
+                    switch::take(&mut st.heard, &raw, own, secs);
                 }
             }
             CapEvent::Done(reason) => {
@@ -1218,7 +1239,7 @@ impl App {
                     done::STOP => Fin::Stopped(st.cap_secs),
                     _ => Fin::Time,
                 };
-                st.cap = Some(Cap::Finished(fin));
+                st.finish_listen(fin);
                 drop(st);
                 stop_countdown(self);
                 self.rebuild();
@@ -1232,7 +1253,7 @@ impl App {
                 return;
             }
             CapEvent::Gone => {
-                st.cap = Some(Cap::Finished(Fin::Gone));
+                st.finish_listen(Fin::Gone);
                 drop(st);
                 stop_countdown(self);
                 self.rebuild();
