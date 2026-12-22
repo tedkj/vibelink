@@ -54,6 +54,7 @@ use crate::wifi::{self, Wifi};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 /// The background run's own command (`start` starts it): not in `help`, not for people.
@@ -1759,6 +1760,10 @@ struct Watch<'a> {
     /// The link as last seen (a notice or a check); the last check's snapshot.
     up: Option<bool>,
     snap: Option<Snap>,
+    /// A notice gave the link while the check under way ran: newer than what that check read.
+    link_noticed: bool,
+    /// The first and the last change since the last check.
+    pending: Option<(i64, i64)>,
     /// When the window ended (the planned end, or the stop seen); None while it goes on.
     end_ms: Option<i64>,
     /// The hourly cap on checks after changes: when its hour began, the checks in it, those skipped.
@@ -1800,6 +1805,8 @@ fn begin<'a>(a: &'a WatchArgs, svc: &'a Services, live: Option<&'a Live>) -> Res
         changes_total: 0,
         up: None,
         snap: None,
+        link_noticed: false,
+        pending: None,
         end_ms: None,
         hour: (now, 0),
         skipped: 0,
@@ -1822,6 +1829,7 @@ impl Watch<'_> {
 
     /// The link seen up or down at `at` (a notice, or a check): a drop begins or ends.
     fn link_seen(&mut self, up: bool, at: i64) {
+        self.link_noticed = true;
         let was = self.up.replace(up);
         if was == Some(up) || (was.is_none() && up) {
             return;
@@ -1870,19 +1878,33 @@ impl Watch<'_> {
         true
     }
 
-    /// One check through `check_once` on a thread of its own, while this thread keeps saving a
-    /// background run's file every 5 s (a check can take 8 s).
-    fn check_saving(&mut self) -> Result<Run, Failure> {
+    /// The change notices that came since the last look, each at the time now.
+    fn drain(&mut self, rx: &Receiver<Change>) {
+        let now = self.svc.now();
+        while let Ok(c) = rx.try_recv() {
+            if self.notice(c, now) {
+                self.pending = Some((self.pending.map_or(now, |p| p.0), now));
+            }
+        }
+    }
+
+    /// One check through `check_once` on a thread of its own, while this thread keeps reading the
+    /// change notices and saving a background run's file every 5 s (a check can take 8 s).
+    fn check_saving(&mut self, rx: &Receiver<Change>) -> Result<Run, Failure> {
         let (svc, look) = (self.svc, self.look.clone());
+        self.link_noticed = false;
         std::thread::scope(|s| {
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, done) = std::sync::mpsc::channel();
             s.spawn(move || {
                 let _ = tx.send(check_once(&look, svc));
             });
             loop {
-                match rx.recv_timeout(std::time::Duration::from_millis(SAVE_MS)) {
+                match done.recv_timeout(std::time::Duration::from_millis(POLL_MS)) {
                     Ok(r) => return r,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => self.save(RunState::Running, None),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        self.drain(rx);
+                        self.save_due();
+                    }
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(Failure::new("internal", INTERNAL)),
                 }
             }
@@ -1890,8 +1912,8 @@ impl Watch<'_> {
     }
 
     /// One check, recorded: its verdict, what moved since the last one, the link as it saw it.
-    fn check_now(&mut self, trigger: &'static str) {
-        let r = self.check_saving();
+    fn check_now(&mut self, trigger: &'static str, rx: &Receiver<Change>) {
+        let r = self.check_saving(rx);
         let at = self.svc.now();
         self.last_ms = at;
         let row = match &r {
@@ -1918,7 +1940,9 @@ impl Watch<'_> {
                 if self.snap.take().is_some() {
                     self.event(at, "gone", None);
                 }
-                self.link_seen(false, at);
+                if !self.link_noticed {
+                    self.link_seen(false, at);
+                }
             }
             Err(_) => {}
         }
@@ -1929,7 +1953,9 @@ impl Watch<'_> {
     fn compare(&mut self, run: &Run) {
         let at = run.checked_ms;
         let now = Snap::of(run);
-        self.link_seen(now.up, at);
+        if !self.link_noticed {
+            self.link_seen(now.up, at);
+        }
         if let Some(old) = self.snap.take() {
             if now.ipv4 != old.ipv4 {
                 let d = format!("{} → {}", old.ipv4.as_deref().unwrap_or("none"), now.ipv4.as_deref().unwrap_or("none"));
@@ -1969,13 +1995,18 @@ impl Watch<'_> {
             if cli_runs::pending(&l.cfg, &l.id, "stop") {
                 return true;
             }
-            let now = self.svc.now();
-            if self.saved_at.is_none_or(|t| now >= t + SAVE_MS as i64) {
-                self.save(RunState::Running, None);
-            }
+            self.save_due();
         }
         (self.svc.pause)(ms);
         false
+    }
+
+    /// A background watch's file saved again, 5 s after the last time.
+    fn save_due(&mut self) {
+        let now = self.svc.now();
+        if self.saved_at.is_none_or(|t| now >= t + SAVE_MS as i64) {
+            self.save(RunState::Running, None);
+        }
     }
 
     /// The watch's window: a check at its start, then one every `--every` (counted again from a
@@ -1991,26 +2022,21 @@ impl Watch<'_> {
         self.notices = took;
         let every = self.a.every_ms as i64;
         let mut began = self.svc.now();
-        self.check_now("start");
+        self.check_now("start", &rx);
         let mut next = began + every;
-        // The first and the last change since the last check: a burst is checked 2 s after its
-        // last change, or 10 s after its first while it goes on (a link that flaps all the time),
-        // and never sooner than 10 s after the last check began.
-        let mut pending: Option<(i64, i64)> = None;
+        // A burst of changes is checked 2 s after its last one, or 10 s after its first while it
+        // goes on (a link that flaps all the time), and never sooner than 10 s after the last check
+        // began.
         loop {
+            self.drain(&rx);
             let now = self.svc.now();
-            while let Ok(c) = rx.try_recv() {
-                if self.notice(c, now) {
-                    pending = Some((pending.map_or(now, |p| p.0), now));
-                }
-            }
             if now >= self.to_ms {
                 self.end_ms = Some(self.to_ms);
                 return RunState::Done;
             }
-            let due = pending.map(|(first, last)| (last + DEBOUNCE_MS as i64).min(first + CHANGE_GAP_MS as i64).max(began + CHANGE_GAP_MS as i64));
+            let due = self.pending.map(|(first, last)| (last + DEBOUNCE_MS as i64).min(first + CHANGE_GAP_MS as i64).max(began + CHANGE_GAP_MS as i64));
             if due.is_some_and(|d| now >= d) {
-                pending = None;
+                self.pending = None;
                 if now - self.hour.0 >= 3_600_000 {
                     self.hour = (now, 0);
                 }
@@ -2021,13 +2047,13 @@ impl Watch<'_> {
                 }
                 self.hour.1 += 1;
                 began = now;
-                self.check_now("change");
+                self.check_now("change", &rx);
                 next = now + every;
                 continue;
             }
             if now >= next {
                 began = now;
-                self.check_now("every");
+                self.check_now("every", &rx);
                 next += every;
                 if next <= self.svc.now() {
                     next = self.svc.now() + every;
