@@ -268,8 +268,9 @@ struct State {
     /// The adapter the capture was for, and its MAC (its own frames are not the switch's).
     cap_guid: Option<String>,
     cap_mac: Option<[u8; 6]>,
-    /// Seconds since the helper connected.
+    /// Seconds since the helper connected, and when it did (the report says it).
     cap_secs: u32,
+    cap_at: Option<i64>,
     net_gen: u64,
     /// The install check: its number (an answer for another one does nothing), and while it
     /// runs, where its answer comes from.
@@ -702,8 +703,10 @@ impl App {
                 }
                 st.selected = guid;
             }
-            // A Listen for another adapter ends.
-            if listed && st.cap_guid.is_some() && st.cap_guid != st.selected {
+            // A Listen for another adapter ends. A finished one ends with its link: the cable may
+            // go into another jack next, and what was heard is this jack's.
+            let unplugged = matches!(st.cap, Some(Cap::Finished(_))) && basics.as_ref().is_some_and(|b| b.link.connected == Ok(Some(false)));
+            if listed && st.cap_guid.is_some() && (st.cap_guid != st.selected || unplugged) {
                 if let Some(stop) = &st.cap_stop {
                     stop.store(true, Ordering::SeqCst);
                 }
@@ -1029,7 +1032,13 @@ impl App {
         let st = self.st.borrow();
         let when = (self.svc.local)(st.run.checked.unwrap_or_else(|| (self.svc.now)()));
         let v = st.verdict.clone().unwrap_or(Verdict { state: LState::Checking, text: verdict::CHECKING.into(), notes: vec![] });
-        let layers = st.layers.clone();
+        let mut layers = st.layers.clone();
+        // The time above is the last run's; the switch was asked at its own.
+        if let (Some(Cap::Finished(_)), Some(at), false) = (&st.cap, st.cap_at, st.heard.is_empty())
+            && let Some(l) = layers.iter_mut().find(|l| l.id == LayerId::Switch)
+        {
+            l.line.push_str(&format!(" · listened {}", (self.svc.local)(at)));
+        }
         let heard = st.heard.clone();
         drop(st);
         crate::report::build(&self.adapter_label(), &when, &v, &layers, &heard, crate::VERSION)
@@ -1171,6 +1180,7 @@ impl App {
             CapEvent::Connected => {
                 st.cap = Some(Cap::Listening { left: crate::helper::LISTEN.as_secs() as u32, stopping: false });
                 st.cap_secs = 0;
+                st.cap_at = Some((self.svc.now)());
                 drop(st);
                 let w = self.me.borrow().clone();
                 self.countdown.start(TimerMode::Repeated, Duration::from_secs(1), move || {
