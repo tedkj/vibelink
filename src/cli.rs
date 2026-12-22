@@ -180,7 +180,7 @@ const CHECK: Cmd = Cmd {
 
 const WATCH_RESULT: &str = concat!(
     "summary (made of numbers, times, states and fixed words: a stopped, failed or unfinished watch says so first; how many checks found a fault and the first one's layer, the link's drops, the last check's verdict), adapter { index, name, description, medium }, window { from, to (the planned end, the stop, or the last save of a run still going or that died), planned_to, every_ms }, notices (Windows took the change notices; false: only the clock made checks), ",
-    "checks [ { at, trigger, state, layer (the broken layer a fault names), text (the verdict) } ] (at most 500), checks_total, checks_skipped (checks changes would have made past 30 an hour), last (the newest check, as listed), ",
+    "checks [ { at, trigger, state, layer (the broken layer a fault names), text (the verdict) } ] (at most 500), checks_total, faults_total (how many of them found a fault), first_fault (the first that did, as listed; null with none), checks_skipped (checks changes would have made past 30 an hour), last (the newest check, as listed), ",
     "link { downs [ { from, to (null while still down), duration_ms } ] (at most 100), downs_total, down_since }, events [ { at, kind, detail } ] (at most 500), events_total, ",
     "changes [ { at, layer, from_state, to_state, line } ] (a layer whose state or finding moved between two checks; at most 500), changes_total, more, withheld."
 );
@@ -1443,6 +1443,9 @@ struct Report {
     notices: bool,
     checks: Vec<CheckRow>,
     checks_total: u64,
+    /// The checks that found a fault and the first of them, counted past the ones listed.
+    faults_total: u64,
+    first_fault: Option<CheckRow>,
     /// Checks changes would have made past the hourly cap.
     checks_skipped: u64,
     last: Option<CheckRow>,
@@ -1614,6 +1617,8 @@ impl Report {
         let check = |c: &CheckRow| obj! { "at" => c.at.as_str(), "trigger" => c.trigger, "state" => c.state, "layer" => c.layer, "text" => c.text.as_str() };
         v.push(("checks", J::Arr(self.checks.iter().map(check).collect())));
         v.push(("checks_total", J::from(self.checks_total)));
+        v.push(("faults_total", J::from(self.faults_total)));
+        v.push(("first_fault", self.first_fault.as_ref().map_or(J::Null, check)));
         v.push(("checks_skipped", J::from(self.checks_skipped)));
         v.push(("last", self.last.as_ref().map_or(J::Null, check)));
         v.push((
@@ -1652,11 +1657,10 @@ impl Report {
             return if going { "The watch has not checked yet.".into() } else { format!("{head}; it made no check.") };
         }
         let mut s = format!("{head}, {}", plural(self.checks_total, "check", "checks"));
-        let faults: Vec<&CheckRow> = self.checks.iter().filter(|c| c.state == "fail").collect();
-        match faults.first() {
+        match &self.first_fault {
             None => s.push_str(": none found a fault."),
             Some(f) => {
-                s.push_str(&format!(": {} found a fault, the first at {}", faults.len(), hh_mm(&f.at)));
+                s.push_str(&format!(": {} found a fault, the first at {}", self.faults_total, hh_mm(&f.at)));
                 if let Some(l) = f.layer {
                     s.push_str(&format!(" ({})", layer_name(l)));
                 }
@@ -1741,6 +1745,9 @@ struct Watch<'a> {
     notices: bool,
     checks: Vec<CheckRow>,
     checks_total: u64,
+    /// The checks that found a fault and the first of them, counted past the ones listed.
+    faults_total: u64,
+    first_fault: Option<CheckRow>,
     last: Option<CheckRow>,
     downs: Vec<DownSpan>,
     downs_total: u64,
@@ -1781,6 +1788,8 @@ fn begin<'a>(a: &'a WatchArgs, svc: &'a Services, live: Option<&'a Live>) -> Res
         notices: false,
         checks: Vec::new(),
         checks_total: 0,
+        faults_total: 0,
+        first_fault: None,
         last: None,
         downs: Vec::new(),
         downs_total: 0,
@@ -1895,6 +1904,10 @@ impl Watch<'_> {
             Err(_) => CheckRow { at: self.iso(at), trigger, state: "unknown", layer: None, text: "Windows did not list the network adapters.".into() },
         };
         self.checks_total += 1;
+        if row.state == "fail" {
+            self.faults_total += 1;
+            self.first_fault.get_or_insert_with(|| row.clone());
+        }
         if self.checks.len() < CHECKS_LISTED {
             self.checks.push(row.clone());
         }
@@ -2052,6 +2065,8 @@ impl Watch<'_> {
             notices: self.notices,
             checks: self.checks.clone(),
             checks_total: self.checks_total,
+            faults_total: self.faults_total,
+            first_fault: self.first_fault.clone(),
             checks_skipped: self.skipped,
             last: self.last.clone(),
             downs,
@@ -2121,6 +2136,8 @@ fn waiting_report(a: &WatchArgs, run: RunMeta) -> Report {
         notices: false,
         checks: Vec::new(),
         checks_total: 0,
+        faults_total: 0,
+        first_fault: None,
         last: None,
         downs: Vec::new(),
         downs_total: 0,
@@ -2319,6 +2336,14 @@ impl Report {
             V::Null => None,
             x => Some(CheckRow::from_value(x)?),
         };
+        let failed = |c: &&CheckRow| c.state == "fail";
+        let (faults_total, first_fault) = match (r.get("faults_total"), r.get("first_fault")) {
+            // A run file from before these two (0.2.5): its listed checks tell them.
+            (None, None) => (checks.iter().filter(failed).count() as u64, checks.iter().find(failed).cloned()),
+            (Some(n), Some(V::Null)) if n.as_u64() == Some(0) => (0, None),
+            (Some(n), Some(f)) => (n.as_u64().filter(|n| *n > 0)?, Some(CheckRow::from_value(f).filter(|c| failed(&c))?)),
+            _ => return None,
+        };
         let l = r.get("link")?;
         let downs = arr(l, "downs", DOWNS_LISTED)?
             .iter()
@@ -2358,6 +2383,8 @@ impl Report {
             notices: r.get("notices")?.as_bool()?,
             checks_total: u(r, "checks_total")?.max(checks.len() as u64),
             checks,
+            faults_total,
+            first_fault,
             last,
             downs_total: u(l, "downs_total")?.max(downs.len() as u64),
             downs,
