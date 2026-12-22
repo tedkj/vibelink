@@ -602,9 +602,15 @@ impl Power {
 }
 
 impl Lldp {
-    /// The voice VLAN from the LLDP-MED network policies, if one is set and known.
+    /// The voice VLAN from the LLDP-MED network policies, if one is set and known (0: untagged or
+    /// priority-tagged, no VLAN of its own).
     pub fn voice_vlan(&self) -> Option<&Policy> {
-        self.policies.iter().find(|p| p.app == 1 && !p.unknown)
+        self.policies.iter().find(|p| p.app == 1 && !p.unknown && p.vlan != 0)
+    }
+
+    /// The port VLAN ID, when the switch knows it (0 says it does not, or has no such VLANs).
+    pub fn port_vlan(&self) -> Option<u16> {
+        self.pvid.filter(|v| *v != 0)
     }
 
     /// A shutdown PDU: TTL 0.

@@ -164,7 +164,7 @@ pub fn summarize(heard: &[Heard], nic: &Nic) -> Summary {
     let mut s = Summary {
         name: l.and_then(|l| l.sys_name.clone()).filter(|n| !n.is_empty()).or_else(|| c.and_then(|c| c.device_id.clone())).or_else(|| l.and_then(|l| l.chassis.as_ref().map(|i| i.text.clone()))),
         port: l.and_then(lldp_port).or_else(|| c.and_then(|c| c.port_id.clone())),
-        vlan: l.and_then(|l| l.pvid).or_else(|| c.and_then(|c| c.native_vlan)),
+        vlan: l.and_then(|l| l.port_vlan()).or_else(|| c.and_then(|c| c.native_vlan)),
         voice_vlan: l.and_then(|l| l.voice_vlan().map(|p| p.vlan)).or_else(|| c.and_then(|c| c.voice_vlan)),
         model: c.and_then(|c| c.platform.clone()).or_else(|| l.and_then(|l| l.sys_desc.as_ref().map(|d| crate::text::clean_max(d.split([',', '\n']).next().unwrap_or(d), 60)))),
         mgmt: l.and_then(|l| l.mgmt.iter().find(|m| m.ip.is_some()).map(|m| m.addr.clone())).or_else(|| c.and_then(|c| c.mgmt_addresses.first().or(c.addresses.first()).map(|a| a.to_string()))),
@@ -174,7 +174,7 @@ pub fn summarize(heard: &[Heard], nic: &Nic) -> Summary {
         crowd: crowd.is_some(),
     };
     // The two protocols disagree about the VLAN: the port is misconfigured or they are two ports.
-    if let (Some(a), Some(b)) = (l.and_then(|l| l.pvid), c.and_then(|c| c.native_vlan))
+    if let (Some(a), Some(b)) = (l.and_then(|l| l.port_vlan()), c.and_then(|c| c.native_vlan))
         && a != b
     {
         s.flags.push(format!("LLDP says VLAN {a}, CDP says native VLAN {b}."));
@@ -279,7 +279,7 @@ pub fn fields(heard: &[Heard]) -> Vec<(String, Vec<(String, String)>)> {
                     kv("Management address", if m.interface.is_empty() { m.addr.clone() } else { format!("{} · {}", m.addr, m.interface) });
                 }
                 if let Some(p) = l.pvid {
-                    kv("Port VLAN ID", p.to_string());
+                    kv("Port VLAN ID", if p == 0 { "0 (not known)".into() } else { p.to_string() });
                 }
                 for (vid, name) in &l.vlan_names {
                     kv("VLAN name", format!("{vid} {name}"));
