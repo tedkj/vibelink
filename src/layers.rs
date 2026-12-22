@@ -975,12 +975,14 @@ pub fn eval_time_as(t: &TimeRead, show: Show) -> Layer {
             let dir = if *offset > 0.0 { "behind" } else { "ahead" };
             out.value = sntp::offset_text(*offset);
             out.line = format!("{} {dir} · {server}, stratum {stratum}", sntp::offset_text(*offset));
-            if a > 300.0 {
+            // A server that says its own clock is not set (leap 3, or stratum 16 and up) says nothing
+            // about this PC's, however far off it is.
+            if *leap == 3 || *stratum >= 16 {
+                out = out.with(State::Warn, format!("{server}'s own clock is not synchronized."));
+            } else if a > 300.0 {
                 out = out.with(State::Fail, format!("The clock is {} {dir}: Kerberos sign-in fails beyond 5 minutes.", sntp::offset_text(*offset)));
             } else if a > 1.0 {
                 out = out.with(State::Warn, format!("The clock is {} {dir}.", sntp::offset_text(*offset)));
-            } else if *leap == 3 {
-                out = out.with(State::Warn, format!("{server}'s own clock is not synchronized."));
             }
             pairs.push(km("Offset", format!("this PC is {} {dir}", sntp::offset_text(*offset))));
             pairs.push(km("Round trip", format!("{:.1} ms", delay * 1000.0)));
