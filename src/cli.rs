@@ -1697,7 +1697,7 @@ impl Report {
 /// check and are no change).
 #[derive(Clone, Debug, PartialEq)]
 struct Snap {
-    up: bool,
+    up: Option<bool>,
     ipv4: Option<String>,
     lease: Option<i64>,
     bssid: Option<Mac>,
@@ -1713,7 +1713,7 @@ impl Snap {
             _ => None,
         };
         Snap {
-            up: r.basics.link_up() && !r.basics.gone(),
+            up: if r.basics.gone() { Some(false) } else { r.basics.link.connected.as_ref().ok().copied().flatten() },
             ipv4: r.basics.v4().map(|(a, p)| format!("{a}/{p}")),
             lease: r.basics.ip.as_ref().ok().and_then(|i| i.lease).map(|(got, _)| got),
             bssid,
@@ -1953,8 +1953,9 @@ impl Watch<'_> {
     fn compare(&mut self, run: &Run) {
         let at = run.checked_ms;
         let now = Snap::of(run);
-        if !self.link_noticed {
-            self.link_seen(now.up, at);
+        // An unavailable reading neither starts a drop nor ends one in progress.
+        if !self.link_noticed && let Some(up) = now.up {
+            self.link_seen(up, at);
         }
         if let Some(old) = self.snap.take() {
             if now.ipv4 != old.ipv4 {
