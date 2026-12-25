@@ -966,6 +966,11 @@ impl App {
             // Picking the adapter shown in place of a pick that is gone makes it the pick.
             st.picked = Some(guid.clone());
             if !shown {
+                // The new label can appear in a report before the adapter list answers.
+                if st.cap_guid.is_some() {
+                    st.forget_listen();
+                    self.countdown.stop();
+                }
                 st.selected = Some(guid.clone());
                 st.row = None;
             }
