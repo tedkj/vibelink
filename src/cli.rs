@@ -106,9 +106,15 @@ const RUN_FILE_CAP: u64 = 16 * 1024 * 1024;
 /// The Switch row's finding here: Listen is the window's.
 const SWITCH_LINE: &str = "Not checked: listening for the switch (LLDP and CDP) needs administrator rights, which this command line never asks for";
 
+// Keep one copy of the key allocation code for all report fields.
+#[inline(never)]
+fn report_key(name: &str) -> String {
+    name.to_owned()
+}
+
 /// An object in the order written.
 macro_rules! obj {
-    ($($k:literal => $v:expr),* $(,)?) => { J::Obj(vec![$(($k.to_string(), J::from($v))),*]) };
+    ($($k:literal => $v:expr),* $(,)?) => { J::Obj(vec![$((report_key($k), J::from($v))),*]) };
 }
 
 // ---------- the command table (what the parser takes and help says) ----------
@@ -1248,14 +1254,12 @@ fn ipv6_json(b: &Basics, show: Show) -> J {
 
 /// Echoes as numbers: sent, answered, loss, round trips (ms).
 fn pings_json(e: &[Echo]) -> J {
-    let rtts: Vec<u32> = e.iter().filter_map(|x| if let Echo::Reply(u) = x { Some(*u) } else { None }).collect();
-    let rtt = if rtts.is_empty() {
-        J::Null
-    } else {
-        let avg = rtts.iter().map(|&x| u64::from(x)).sum::<u64>() / rtts.len() as u64;
-        obj! { "min" => us_ms(*rtts.iter().min().unwrap_or(&0)), "avg" => us_ms(avg as u32), "max" => us_ms(*rtts.iter().max().unwrap_or(&0)) }
+    let (ok, n, stats) = layers::echo_stats(e);
+    let rtt = match stats {
+        Some((min, avg, max)) => obj! { "min" => us_ms(min), "avg" => us_ms(avg), "max" => us_ms(max) },
+        None => J::Null,
     };
-    obj! { "sent" => e.len(), "answered" => rtts.len(), "loss_pct" => core::pct((e.len() - rtts.len()) as u64, e.len() as u64), "rtt_ms" => rtt }
+    obj! { "sent" => n, "answered" => ok, "loss_pct" => core::pct((n - ok) as u64, n as u64), "rtt_ms" => rtt }
 }
 
 fn gateway_json(g: Option<&GwRead>, show: Show, keys: &mut Keys) -> J {

@@ -719,15 +719,23 @@ pub fn eval_ipv6_as(b: &Basics, show: Show) -> Layer {
 
 // ---------- Gateway ----------
 
-fn echo_stats(e: &[Echo]) -> (usize, usize, Option<(u32, u32, u32)>) {
-    let rtts: Vec<u32> = e.iter().filter_map(|x| if let Echo::Reply(u) = x { Some(*u) } else { None }).collect();
-    let stats = (!rtts.is_empty()).then(|| (*rtts.iter().min().unwrap(), (rtts.iter().map(|&x| x as u64).sum::<u64>() / rtts.len() as u64) as u32, *rtts.iter().max().unwrap()));
-    (rtts.len(), e.len(), stats)
+/// Answered, sent and the minimum, mean and maximum round trip in microseconds.
+pub(crate) fn echo_stats(e: &[Echo]) -> (usize, usize, Option<(u32, u32, u32)>) {
+    let (mut ok, mut sum, mut min, mut max) = (0usize, 0u64, u32::MAX, 0);
+    for &echo in e {
+        if let Echo::Reply(us) = echo {
+            ok += 1;
+            sum += u64::from(us);
+            min = min.min(us);
+            max = max.max(us);
+        }
+    }
+    let stats = sum.checked_div(ok as u64).map(|avg| (min, avg as u32, max));
+    (ok, e.len(), stats)
 }
 
-fn echo_text(e: &[Echo]) -> String {
-    let (ok, n, s) = echo_stats(e);
-    match s {
+fn echo_text(ok: usize, n: usize, stats: Option<(u32, u32, u32)>) -> String {
+    match stats {
         Some((min, avg, max)) => format!("{ok} of {n} answered · min/avg/max {} / {} / {}", ms_text(min), ms_text(avg), ms_text(max)),
         None => format!("0 of {n} answered"),
     }
@@ -761,11 +769,10 @@ pub fn eval_gateway_as(b: &Basics, g: &GwRead, show: Show) -> Layer {
                 Some(Err(e)) => pairs.push(kv("ARP", format!("could not ask ({e})"))),
                 None => {}
             }
-            pairs.push(km("Ping", echo_text(&p.echoes)));
+            pairs.push(km("Ping", echo_text(ok, n, stats)));
             let who = format!("{gw}{}", maker.as_ref().map(|m| format!(" · {m}")).unwrap_or_default());
             let answered_arp = mac.is_some();
-            if ok > 0 {
-                let (_, avg, _) = stats.unwrap();
+            if let Some((_, avg, _)) = stats {
                 out.line = format!("{who} · {}", ms_text(avg));
                 out.value = format!("{} lost", n - ok);
                 if ok < n {
@@ -795,8 +802,9 @@ pub fn eval_gateway_as(b: &Basics, g: &GwRead, show: Show) -> Layer {
     }
     if let Some(p) = &g.v6 {
         pairs.push(kp("IPv6 router", show.ip(&p.addr), mark_ip(&p.addr)));
-        pairs.push(km("IPv6 ping", echo_text(&p.echoes)));
-        if echo_stats(&p.echoes).0 == 0 {
+        let (ok, n, stats) = echo_stats(&p.echoes);
+        pairs.push(km("IPv6 ping", echo_text(ok, n, stats)));
+        if ok == 0 {
             out.notes.push(format!("The IPv6 router {} does not answer ping.", show.ip(&p.addr)));
         }
     }
