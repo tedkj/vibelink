@@ -172,7 +172,7 @@ Builds are not reproducible yet. The hash and the signature show that your downl
 published file. They do not show that it was built from this source.
 
 There is a portable copy too, `VibeLink_<version>_x64-portable.zip`, on the same release page: the
-same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it to a folder of your own
 and start `VibeLink.exe`; it keeps what it saves in `VibeLink-data` next to the exe. Its SHA-256 is in
 `SHA256SUMS.txt` as well.
 
